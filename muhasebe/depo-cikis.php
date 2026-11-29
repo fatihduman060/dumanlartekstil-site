@@ -20,6 +20,7 @@ $cariHasCity=depo_cikis_table_has_column(db(),'cariler','city');
 $cariler=db()->query('SELECT id,name,'.($cariHasCity?'city':'NULL AS city').',address FROM cariler ORDER BY name')->fetchAll();
 $productRows=teklif_products_for_select();
 $productJson=json_encode(array_map(function($p){return [
+    'id'=>(int)($p['id']??0),
     'barcode'=>(string)($p['barcode']??''),
     'name'=>(string)($p['name']??''),
     'product_type'=>(string)($p['product_type']??''),
@@ -203,6 +204,6 @@ foreach(array_unique($shareIds) as $shareId) depo_cikis_share_form($shareId);
   calc();
 })();
 </script>
-<script src="assets/musteri-urun-son-fiyat.js?v=6"></script>
-<script src="assets/belge-urun-oneri.js?v=1"></script>
+<script src="assets/musteri-urun-son-fiyat.js?v=7"></script>
+<script src="assets/belge-urun-oneri.js?v=2"></script>
 <?php page_footer(); ?>
