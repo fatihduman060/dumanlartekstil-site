@@ -79,6 +79,7 @@ $cariJson = json_encode(array_map(function ($cari) {
 $productRows = teklif_products_for_select();
 $productJson = json_encode(array_map(function ($p) {
     return [
+        'id' => (int)($p['id'] ?? 0),
         'barcode' => (string)($p['barcode'] ?? ''),
         'name' => (string)($p['name'] ?? ''),
         'product_type' => (string)($p['product_type'] ?? ''),
@@ -421,6 +422,6 @@ page_header('Teklif Ver', 'teklif_ver');
   recalc();
 })();
 </script>
-<script src="assets/musteri-urun-son-fiyat.js?v=6"></script>
-<script src="assets/belge-urun-oneri.js?v=1"></script>
+<script src="assets/musteri-urun-son-fiyat.js?v=8"></script>
+<script src="assets/belge-urun-oneri.js?v=4"></script>
 <?php page_footer(); ?>
