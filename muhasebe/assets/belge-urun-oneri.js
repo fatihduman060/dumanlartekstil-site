@@ -136,6 +136,7 @@
         return;
       }
       if (matches.length === 1) {
+        close();
         warning.hidden = true;
         warning.textContent = '';
         return;
