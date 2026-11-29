@@ -198,6 +198,8 @@ foreach(array_unique($shareIds) as $shareId) depo_cikis_share_form($shareId);
   document.querySelector('#wdAdd').addEventListener('click',()=>{
     const row=body.rows[0].cloneNode(true);
     row.querySelectorAll('input').forEach(i=>i.value='');
+    delete row.dataset.productId;
+    delete row.dataset.productChoiceRequired;
     row.querySelector('.line').textContent='0,00';
     body.appendChild(row);
   });
