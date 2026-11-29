@@ -151,6 +151,18 @@
         return;
       }
       if (row) {
+        var selectedId = Number(row.dataset.productId || 0);
+        var selectedEntry = selectedId > 0 ? matches.find(function (entry) {
+          return Number(entry.product.id || 0) === selectedId;
+        }) : null;
+        var selectedName = String(row.querySelector('.product-name')?.value || '').trim();
+        if (selectedEntry && String(selectedEntry.product.name || '').trim() === selectedName) {
+          delete row.dataset.productChoiceRequired;
+          warning.hidden = true;
+          warning.textContent = '';
+          close();
+          return;
+        }
         row.dataset.productChoiceRequired = '1';
         delete row.dataset.productId;
         var ambiguousName = row.querySelector('.product-name');
