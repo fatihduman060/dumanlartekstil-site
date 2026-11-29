@@ -299,6 +299,43 @@ function depo_cikis_sync_cari_movement(array $row, int $movementId): void
     sync_movement_account_transaction($movementId);
 }
 
+function depo_cikis_urun_secimini_dogrula(array $items): array
+{
+    $products = teklif_products_for_select();
+    foreach ($items as &$item) {
+        $barcode = trim((string)($item['product_barcode'] ?? ''));
+        $name = trim((string)($item['product_name'] ?? ''));
+        if ($barcode === '') continue;
+
+        $matches = array_values(array_filter($products, static function ($product) use ($barcode) {
+            return trim((string)($product['barcode'] ?? '')) === $barcode;
+        }));
+
+        if (count($matches) === 1) {
+            $canonicalName = trim((string)($matches[0]['name'] ?? ''));
+            if ($name === '' || $name === $barcode) $item['product_name'] = $canonicalName;
+            continue;
+        }
+
+        if (count($matches) > 1) {
+            $nameMatches = $name === '' ? [] : array_values(array_filter($matches, static function ($product) use ($name) {
+                return urun_norm((string)($product['name'] ?? '')) === urun_norm($name);
+            }));
+            if (count($nameMatches) === 1) {
+                $item['product_name'] = trim((string)$nameMatches[0]['name']);
+                continue;
+            }
+            throw new RuntimeException($barcode . ' barkodu birden fazla üründe kayıtlı. 5\'li / 6\'lı gibi doğru ürünü listeden seçmelisin.');
+        }
+
+        if ($name === '' || $name === $barcode) {
+            throw new RuntimeException($barcode . ' barkodu tanımlı ürün listesinde bulunamadı. Ürün adını seçmeli veya yazmalısın.');
+        }
+    }
+    unset($item);
+    return $items;
+}
+
 function depo_cikis_save(int $id): int
 {
     teklif_db_ensure();
@@ -307,6 +344,7 @@ function depo_cikis_save(int $id): int
     if($existing && (int)($existing['is_cancelled']??0)===1) throw new RuntimeException('İptal edilmiş depo çıkış fişi düzenlenemez.');
     if($existing && !depo_cikis_can_edit($existing)) throw new RuntimeException('Bu fişi düzenleme yetkiniz yok.');
     $items=teklif_parse_items_from_post(); if(!$items) throw new RuntimeException('En az bir ürün girilmeli.');
+    $items=depo_cikis_urun_secimini_dogrula($items);
 
     $subtotal=round((float)array_sum(array_column($items,'line_total')),2);
     $discountEnabled=isset($_POST['discount_enabled']) && (string)$_POST['discount_enabled']==='1' ? 1 : 0;
