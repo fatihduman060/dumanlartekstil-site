@@ -224,6 +224,18 @@
     if (input) show(input);
   });
   table.addEventListener('keydown', function (event) {
+    if (event.target.classList.contains('product-barcode') && event.key === 'Enter' && (event.target !== current || popup.hidden)) {
+      event.preventDefault();
+      event.stopPropagation();
+      var barcodeRow = event.target.closest('tr');
+      if (barcodeRow && barcodeRow.dataset.productChoiceRequired === '1') {
+        show(event.target);
+      } else if (barcodeRow) {
+        var quantityInput = barcodeRow.querySelector('.qty');
+        if (quantityInput) quantityInput.focus();
+      }
+      return;
+    }
     if (event.target !== current || popup.hidden) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
