@@ -422,6 +422,6 @@ page_header('Teklif Ver', 'teklif_ver');
   recalc();
 })();
 </script>
-<script src="assets/musteri-urun-son-fiyat.js?v=8"></script>
+<script src="assets/musteri-urun-son-fiyat.js?v=9"></script>
 <script src="assets/belge-urun-oneri.js?v=4"></script>
 <?php page_footer(); ?>
