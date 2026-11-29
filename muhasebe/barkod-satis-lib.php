@@ -177,7 +177,12 @@ function pos_db_ensure(): void
     )");
     ensure_column($pdo, 'pos_products', 'variant_name', 'TEXT');
     ensure_column($pdo, 'pos_products', 'product_source', "TEXT NOT NULL DEFAULT 'pos'");
+    // barcode eski UNIQUE iç anahtar olarak korunur. Gerçekte okutulan barkod
+    // scan_barcode alanındadır ve paket varyantları arasında ortak olabilir.
+    ensure_column($pdo, 'pos_products', 'scan_barcode', 'TEXT');
+    $pdo->exec("UPDATE pos_products SET scan_barcode=barcode WHERE scan_barcode IS NULL OR TRIM(scan_barcode)=''");
     $pdo->exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_pos_products_barcode ON pos_products(barcode)");
+    $pdo->exec("CREATE INDEX IF NOT EXISTS idx_pos_products_scan_barcode ON pos_products(scan_barcode)");
     $pdo->exec("CREATE INDEX IF NOT EXISTS idx_pos_products_name ON pos_products(name)");
     $pdo->exec("CREATE INDEX IF NOT EXISTS idx_pos_products_source ON pos_products(product_source,is_active)");
     $pdo->exec("CREATE TABLE IF NOT EXISTS pos_product_barcodes (
@@ -273,8 +278,13 @@ function pos_products_with_barcodes(array $products): array
     }
     foreach ($products as &$product) {
         $extra = $aliases[(int)$product['id']] ?? [];
+        $storageBarcode = (string)($product['barcode'] ?? '');
+        $scanBarcode = trim((string)($product['scan_barcode'] ?? ''));
+        if ($scanBarcode === '') $scanBarcode = $storageBarcode;
+        $product['storage_barcode'] = $storageBarcode;
+        $product['barcode'] = $scanBarcode;
         $product['extra_barcodes'] = implode("\n", $extra);
-        $product['barcodes'] = array_merge([(string)$product['barcode']], $extra);
+        $product['barcodes'] = array_values(array_unique(array_merge([$scanBarcode], $extra)));
         $product['barcode_count'] = count($product['barcodes']);
     }
     unset($product);
@@ -293,7 +303,7 @@ function pos_products(string $query = ''): array
     // EAN barkodlarında en sondaki karakter kontrol hanesidir. Artikel numarası
     // kontrol hanesinin hemen önündeyse kullanıcı yalnız artikeli yazarak da bulabilsin.
     $eanArticle = '%' . $query . '_';
-    $stmt = db()->prepare("SELECT * FROM pos_products p WHERE p.is_active=1 AND COALESCE(p.product_source,'pos')='pos' AND (p.barcode=? OR EXISTS (SELECT 1 FROM pos_product_barcodes pb WHERE pb.product_id=p.id AND pb.barcode=?) OR p.barcode LIKE ? OR EXISTS (SELECT 1 FROM pos_product_barcodes pb WHERE pb.product_id=p.id AND pb.barcode LIKE ?) OR p.barcode LIKE ? OR EXISTS (SELECT 1 FROM pos_product_barcodes pb WHERE pb.product_id=p.id AND pb.barcode LIKE ?) OR p.name LIKE ? OR COALESCE(p.variant_name,'') LIKE ?) ORDER BY CASE WHEN p.barcode=? OR EXISTS (SELECT 1 FROM pos_product_barcodes pb2 WHERE pb2.product_id=p.id AND pb2.barcode=?) THEN 0 WHEN p.barcode LIKE ? OR EXISTS (SELECT 1 FROM pos_product_barcodes pb3 WHERE pb3.product_id=p.id AND pb3.barcode LIKE ?) THEN 1 WHEN p.barcode LIKE ? OR EXISTS (SELECT 1 FROM pos_product_barcodes pb4 WHERE pb4.product_id=p.id AND pb4.barcode LIKE ?) THEN 2 ELSE 3 END, p.name ASC, COALESCE(p.variant_name,'') ASC LIMIT 50");
+    $stmt = db()->prepare("SELECT * FROM pos_products p WHERE p.is_active=1 AND COALESCE(p.product_source,'pos')='pos' AND (COALESCE(NULLIF(p.scan_barcode,''),p.barcode)=? OR EXISTS (SELECT 1 FROM pos_product_barcodes pb WHERE pb.product_id=p.id AND pb.barcode=?) OR COALESCE(NULLIF(p.scan_barcode,''),p.barcode) LIKE ? OR EXISTS (SELECT 1 FROM pos_product_barcodes pb WHERE pb.product_id=p.id AND pb.barcode LIKE ?) OR COALESCE(NULLIF(p.scan_barcode,''),p.barcode) LIKE ? OR EXISTS (SELECT 1 FROM pos_product_barcodes pb WHERE pb.product_id=p.id AND pb.barcode LIKE ?) OR p.name LIKE ? OR COALESCE(p.variant_name,'') LIKE ?) ORDER BY CASE WHEN COALESCE(NULLIF(p.scan_barcode,''),p.barcode)=? OR EXISTS (SELECT 1 FROM pos_product_barcodes pb2 WHERE pb2.product_id=p.id AND pb2.barcode=?) THEN 0 WHEN COALESCE(NULLIF(p.scan_barcode,''),p.barcode) LIKE ? OR EXISTS (SELECT 1 FROM pos_product_barcodes pb3 WHERE pb3.product_id=p.id AND pb3.barcode LIKE ?) THEN 1 WHEN COALESCE(NULLIF(p.scan_barcode,''),p.barcode) LIKE ? OR EXISTS (SELECT 1 FROM pos_product_barcodes pb4 WHERE pb4.product_id=p.id AND pb4.barcode LIKE ?) THEN 2 ELSE 3 END, p.name ASC, COALESCE(p.variant_name,'') ASC LIMIT 50");
     $stmt->execute([$query, $query, $suffix, $suffix, $eanArticle, $eanArticle, '%' . $query . '%', '%' . $query . '%', $query, $query, $suffix, $suffix, $eanArticle, $eanArticle]);
     $products = pos_products_with_barcodes($stmt->fetchAll() ?: []);
     $queryLength = strlen($query);
@@ -317,10 +327,12 @@ function pos_product_by_barcode(string $barcode): ?array
 {
     pos_db_ensure();
     $barcode = preg_replace('/\s+/', '', trim($barcode));
-    $stmt = db()->prepare("SELECT * FROM pos_products p WHERE p.is_active=1 AND COALESCE(p.product_source,'pos')='pos' AND (p.barcode=? OR EXISTS (SELECT 1 FROM pos_product_barcodes pb WHERE pb.product_id=p.id AND pb.barcode=?)) LIMIT 1");
+    $stmt = db()->prepare("SELECT * FROM pos_products p WHERE p.is_active=1 AND COALESCE(p.product_source,'pos')='pos' AND (COALESCE(NULLIF(p.scan_barcode,''),p.barcode)=? OR EXISTS (SELECT 1 FROM pos_product_barcodes pb WHERE pb.product_id=p.id AND pb.barcode=?)) ORDER BY p.id ASC");
     $stmt->execute([$barcode, $barcode]);
     $products = pos_products_with_barcodes($stmt->fetchAll() ?: []);
-    return $products[0] ?? null;
+    // Aynı barkod birden fazla varyanta aitse tek ürünü rastgele seçme;
+    // çağıran taraf products aramasıyla varyant listesini gösterecek.
+    return count($products) === 1 ? $products[0] : null;
 }
 
 function pos_normalize_extra_barcodes(string $raw, string $primaryBarcode): array
@@ -335,15 +347,25 @@ function pos_normalize_extra_barcodes(string $raw, string $primaryBarcode): arra
     return array_values($barcodes);
 }
 
-function pos_assert_barcodes_available(array $barcodes, int $productId): void
+function pos_primary_barcode_usage(string $barcode, int $productId = 0): array
+{
+    $stmt = db()->prepare("SELECT id,name,variant_name FROM pos_products
+        WHERE id<>? AND is_active=1 AND COALESCE(product_source,'pos')='pos'
+          AND COALESCE(NULLIF(scan_barcode,''),barcode)=?
+        ORDER BY id ASC");
+    $stmt->execute([$productId, $barcode]);
+    return $stmt->fetchAll() ?: [];
+}
+
+function pos_assert_extra_barcodes_available(array $barcodes, int $productId): void
 {
     $pdo = db();
-    $primaryStmt = $pdo->prepare("SELECT id,name,variant_name FROM pos_products WHERE barcode=? AND id<>? LIMIT 1");
+    $primaryStmt = $pdo->prepare("SELECT id,name,variant_name FROM pos_products WHERE id<>? AND is_active=1 AND COALESCE(product_source,'pos')='pos' AND COALESCE(NULLIF(scan_barcode,''),barcode)=? LIMIT 1");
     $aliasStmt = $pdo->prepare("SELECT p.id,p.name,p.variant_name FROM pos_product_barcodes pb JOIN pos_products p ON p.id=pb.product_id WHERE pb.barcode=? AND p.id<>? LIMIT 1");
     foreach ($barcodes as $barcode) {
-        $usage = 'ana barkod';
-        $primaryStmt->execute([$barcode, $productId]);
+        $primaryStmt->execute([$productId, $barcode]);
         $conflict = $primaryStmt->fetch();
+        $usage = 'ana barkod';
         if (!$conflict) {
             $aliasStmt->execute([$barcode, $productId]);
             $conflict = $aliasStmt->fetch();
@@ -354,10 +376,26 @@ function pos_assert_barcodes_available(array $barcodes, int $productId): void
             $variant = trim((string)($conflict['variant_name'] ?? ''));
             if ($variant !== '') $productName .= ' - ' . $variant;
             throw new RuntimeException(
-                'Bu barkod daha önce kullanıldı. ' . $barcode
+                'Ek barkod daha önce kullanıldı. ' . $barcode
                 . ' barkodu “' . $productName . '” ürününde ' . $usage . ' olarak kullanılıyor.'
             );
         }
+    }
+}
+
+function pos_storage_barcode_for_new(string $scanBarcode, string $name, string $variant): string
+{
+    $stmt = db()->prepare("SELECT 1 FROM pos_products WHERE barcode=? LIMIT 1");
+    $stmt->execute([$scanBarcode]);
+    if (!$stmt->fetchColumn()) return $scanBarcode;
+
+    $base = $scanBarcode . '~v~' . substr(hash('sha256', urun_norm($name) . '|' . urun_norm($variant)), 0, 12);
+    $candidate = $base;
+    $suffix = 1;
+    while (true) {
+        $stmt->execute([$candidate]);
+        if (!$stmt->fetchColumn()) return $candidate;
+        $candidate = $base . '-' . $suffix++;
     }
 }
 
@@ -837,7 +875,7 @@ function pos_cart_snapshot(array $input): array
     $raw = json_decode((string)($input['items_json'] ?? ''), true);
     if (!is_array($raw) || count($raw) > 500) throw new InvalidArgumentException('Geçersiz sepet.');
     $items = []; $subtotal = 0;
-    $stmt = db()->prepare("SELECT id,name,variant_name,barcode,sale_price FROM pos_products WHERE id=?");
+    $stmt = db()->prepare("SELECT id,name,variant_name,COALESCE(NULLIF(scan_barcode,''),barcode) AS barcode,sale_price FROM pos_products WHERE id=?");
     foreach ($raw as $item) {
         $quantity = (float)($item['quantity'] ?? 0);
         if (!is_finite($quantity) || $quantity <= 0 || $quantity > 1000000) throw new InvalidArgumentException('Geçersiz adet.');
