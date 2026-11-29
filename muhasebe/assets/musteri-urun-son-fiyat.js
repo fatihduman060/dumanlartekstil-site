@@ -174,6 +174,21 @@
     var source=e.target.classList.contains('product-name')?'name':e.target.classList.contains('product-barcode')?'barcode':e.target.classList.contains('product-type')?'type':'';
     if(!source)return;
     var row=e.target.closest('tr');state(row).manual=false;state(row).preserve=false;
+
+    // Aynı barkoddan birden fazla ürün olduğunda kullanıcı seçim yaptıysa,
+    // barkod alanının blur/change olayı bu seçimi tekrar belirsiz hale getirmesin.
+    var selectedId=Number(row.dataset.productId||0);
+    if(source==='barcode'&&selectedId>0){
+      var selectedProduct=products.find(function(p){return Number(p.id||0)===selectedId;});
+      var currentBarcode=String(row.querySelector('.product-barcode')?.value||'').trim();
+      var currentName=norm(row.querySelector('.product-name')?.value);
+      if(selectedProduct&&String(selectedProduct.barcode||'').trim()===currentBarcode&&norm(selectedProduct.name)===currentName){
+        delete row.dataset.productChoiceRequired;
+        setTimeout(function(){apply(row);if(loadedKey!==context()&&!pending)load();},0);
+        return;
+      }
+    }
+
     delete row.dataset.productId;
     if(source!=='type')chooseProduct(row,source,true);
     // Run after the existing article/barcode normalization listener.
