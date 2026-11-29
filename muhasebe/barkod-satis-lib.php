@@ -389,7 +389,8 @@ function pos_storage_barcode_for_new(string $scanBarcode, string $name, string $
     $stmt->execute([$scanBarcode]);
     if (!$stmt->fetchColumn()) return $scanBarcode;
 
-    $base = $scanBarcode . '~v~' . substr(hash('sha256', urun_norm($name) . '|' . urun_norm($variant)), 0, 12);
+    $identity = mb_strtolower(trim((string)(preg_replace('/\s+/u', ' ', $name . '|' . $variant) ?: ($name . '|' . $variant))), 'UTF-8');
+    $base = $scanBarcode . '~v~' . substr(hash('sha256', $identity), 0, 12);
     $candidate = $base;
     $suffix = 1;
     while (true) {
