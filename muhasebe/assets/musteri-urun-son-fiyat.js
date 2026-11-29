@@ -40,6 +40,11 @@
   function productArticle(p){return article(p.name)||article(p.barcode)||article(p.product_type);}
   function unique(list){return list.length===1?list[0]:null;}
   function match(list,row){
+    var selectedId=Number(row.dataset.productId||0);
+    if(selectedId>0){
+      var selected=list.filter(function(p){return Number(p.id||0)===selectedId;});
+      if(selected.length===1)return selected[0];
+    }
     var barcode=String(row.querySelector('.product-barcode')?.value||'').trim();
     var name=norm(row.querySelector('.product-name')?.value);
     var type=norm(row.querySelector('.product-type')?.value);
@@ -169,9 +174,19 @@
     var source=e.target.classList.contains('product-name')?'name':e.target.classList.contains('product-barcode')?'barcode':e.target.classList.contains('product-type')?'type':'';
     if(!source)return;
     var row=e.target.closest('tr');state(row).manual=false;state(row).preserve=false;
+    delete row.dataset.productId;
     if(source!=='type')chooseProduct(row,source,true);
     // Run after the existing article/barcode normalization listener.
     setTimeout(function(){apply(row);defineProduct(row);if(loadedKey!==context()&&!pending)load();},0);
+  });
+  body.addEventListener('document:product-selected',function(e){
+    var row=e.target.closest('tr');if(!row)return;
+    var productId=Number(e.detail&&e.detail.product_id||row.dataset.productId||0);
+    if(productId>0)row.dataset.productId=String(productId);
+    delete row.dataset.productChoiceRequired;
+    state(row).manual=false;state(row).preserve=false;
+    apply(row);
+    if(loadedKey!==context()&&!pending)load();
   });
   function changeCustomerContext(){
     // Cari değişince kullanıcının elle girdiği mevcut fiyatları koru.
