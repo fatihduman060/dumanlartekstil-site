@@ -206,6 +206,6 @@ foreach(array_unique($shareIds) as $shareId) depo_cikis_share_form($shareId);
   calc();
 })();
 </script>
-<script src="assets/musteri-urun-son-fiyat.js?v=7"></script>
-<script src="assets/belge-urun-oneri.js?v=3"></script>
+<script src="assets/musteri-urun-son-fiyat.js?v=8"></script>
+<script src="assets/belge-urun-oneri.js?v=4"></script>
 <?php page_footer(); ?>
