@@ -96,7 +96,7 @@ page_header('Yeni Ürün Girişi', 'barkod_satis');
 
   <section class="panel-card pos-products-panel">
     <div class="card-head">
-      <div><h3 data-form-title>Yeni Ürün Girişi</h3><p class="muted">Ana barkod, ürün adı ve satış fiyatı zorunludur. Beden/varyant ve ek barkod isteğe bağlıdır.</p></div>
+      <div><h3 data-form-title>Yeni Ürün Girişi</h3><p class="muted">Ana barkod, ürün adı ve satış fiyatı zorunludur. Aynı barkodu farklı paketlerde kullanacaksan Beden / Varyant alanına 2’li, 4’lü, 5’li gibi varyantı yaz.</p></div>
     </div>
     <form class="pos-product-form" data-product-form>
       <input type="hidden" name="id" value="" />
@@ -113,7 +113,7 @@ page_header('Yeni Ürün Girişi', 'barkod_satis');
       <label><span>KDV %</span><input name="vat_rate" type="number" min="0" max="100" step="1" value="10" /></label>
       <label><span>Stok adedi</span><input name="stock_quantity" type="number" min="0" step="1" value="0" /></label>
       <label class="pos-check"><input name="track_stock" type="checkbox" value="1" checked /><span>Stok takip edilsin</span></label>
-      <label><span>Beden / Varyant <small>(isteğe bağlı)</small></span><input name="variant_name" autocomplete="off" maxlength="40" placeholder="Örn. S, M, L, XL" /></label>
+      <label><span>Beden / Varyant <small>(aynı barkodda zorunlu)</small></span><input name="variant_name" autocomplete="off" maxlength="40" placeholder="Örn. 2'li, 4'lü, S, M, L, XL" /></label>
       <button class="btn btn-primary" type="submit">Ürünü Kaydet</button>
     </form>
     <p class="pos-product-status" data-product-status></p>
