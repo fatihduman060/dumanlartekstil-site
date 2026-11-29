@@ -40,12 +40,12 @@ page_header('Tanımlı Ürün Listesi', 'fiyat_listeleri');
 </section>
 <?php if ($canEdit): ?>
 <section class="price-card">
-<h3>Ürün tanımla</h3><p>Teklif Ver ve Depo Çıkış’ta kullanılan yeni ürünler buraya otomatik eklenir.</p>
+<h3>Ürün tanımla</h3><p>Teklif Ver ve Depo Çıkış’ta kullanılan yeni ürünler buraya otomatik eklenir. Aynı artikel/barkod altında 2’li, 4’lü, 5’li gibi farklı paket varyantları ayrı ürün adıyla tanımlanabilir.</p>
 <?php if ($error !== ''): ?><p class="price-error" role="alert"><?php echo e($error); ?></p><?php endif; ?>
 <form method="post">
 <?php echo csrf_field(); ?><input type="hidden" name="id" value="<?php echo (int)$edit['id']; ?>">
 <div class="price-fields">
-<label>Ürün adı<input name="name" required value="<?php echo e($edit['name']); ?>" placeholder="Örn: 6000 Modal Çorap"></label>
+<label>Ürün adı<input name="name" required value="<?php echo e($edit['name']); ?>" placeholder="Örn: 6004 Erkek Çorap 2'li"></label>
 <label>Barkod<input name="barcode" value="<?php echo e($edit['barcode'] ?? ''); ?>"></label>
 <p class="muted">Ürün açıklamaları yalnızca Teklif veya Depo Çıkış satırında saklanır; ürün kartına aktarılmaz.</p>
 
