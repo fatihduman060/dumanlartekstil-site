@@ -46,11 +46,18 @@
       if(selected.length===1)return selected[0];
     }
     var barcode=String(row.querySelector('.product-barcode')?.value||'').trim();
-    var name=norm(row.querySelector('.product-name')?.value);
+    var rawName=String(row.querySelector('.product-name')?.value||'').trim();
+    var name=norm(rawName);
     var type=norm(row.querySelector('.product-type')?.value);
+
+    // Kullanıcı yeni bir varyantı açık isimle yazdıysa (örn. 6004-2'li ...),
+    // sırf aynı artikel/barkod mevcut diye eski varyanta bağlama.
     if(barcode){
       var exacts=list.filter(function(p){return String(p.barcode||'').trim()===barcode;});
-      if(exacts.length===1)return exacts[0];
+      if(exacts.length===1){
+        if(!name||norm(exacts[0].name)===name)return exacts[0];
+        return null;
+      }
       if(exacts.length>1){
         var narrowed=exacts.filter(function(p){
           if(name&&norm(p.name)!==name)return false;
@@ -61,14 +68,25 @@
       }
       if(!/^86992348[0-9]{5}$/.test(barcode)&&!/^\d{4}$/.test(barcode))return null;
     }
-    var code=article(name)||article(barcode)||article(type);
-    if(code){var coded=list.filter(function(p){return productArticle(p)===code;});if(coded.length)return unique(coded);}
-    if(!name)return null;
-    var named=list.filter(function(p){return norm(p.name)===name;});
-    var typed=unique(named.filter(function(p){return norm(p.product_type)===type;}));
-    if(typed)return typed;
-    // Do not reuse another variant's price when an explicit variant differs.
-    return unique(named.filter(function(p){return !type||!norm(p.product_type);}));
+
+    if(name){
+      var named=list.filter(function(p){return norm(p.name)===name;});
+      var typed=unique(named.filter(function(p){return norm(p.product_type)===type;}));
+      if(typed)return typed;
+      var exactNamed=unique(named.filter(function(p){return !type||!norm(p.product_type);}));
+      if(exactNamed)return exactNamed;
+
+      // "6004" gibi yalnız artikel yazılmışsa eski kolay eşleştirme devam etsin.
+      // "6004-2'li ..." gibi açıklamalı yeni isimlerde artikel eşleştirmesi yapma.
+      if(!/^\d{4}$/.test(rawName))return null;
+    }
+
+    var code=article(rawName)||article(barcode)||article(type);
+    if(code){
+      var coded=list.filter(function(p){return productArticle(p)===code;});
+      if(coded.length)return unique(coded);
+    }
+    return null;
   }
   function customerMatch(row,product){
     var productId=Number(product&&product.id||0);
@@ -122,7 +140,11 @@
       row.dispatchEvent(new CustomEvent('document:barcode-ambiguous',{bubbles:true,detail:{barcode:value}}));
       return null;
     }
-    if(!product&&code)product=unique(products.filter(function(p){return productArticle(p)===code;}));
+    // Ürün adı alanında kullanıcı yalnız "6004" yazdıysa artikelden eşleştir;
+    // "6004-2'li ..." gibi yeni varyant adını eski 6004 kaydına zorla bağlama.
+    if(!product&&code&&(source==='barcode'||/^\d{4}$/.test(String(name.value||'').trim()))){
+      product=unique(products.filter(function(p){return productArticle(p)===code;}));
+    }
     if(!product&&allowPartial&&source==='name'&&value.length>=3){
       var words=value.split(' ');
       var matches=products.filter(function(p){var label=norm(p.name);return words.every(function(w){return label.includes(w);});});
