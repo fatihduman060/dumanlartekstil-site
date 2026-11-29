@@ -125,23 +125,38 @@
     var isBarcode = input.classList.contains('product-barcode');
     if (isBarcode) {
       var raw = String(input.value || '').trim();
+      var row = input.closest('tr');
       var code = articleFromValue(raw);
-      matches = catalog.filter(function (entry) {
-        return entry.barcode === raw || (code !== '' && entry.article === code);
-      }).slice(0, 12);
+      var exact = catalog.filter(function (entry) { return entry.barcode === raw; });
+      matches = (exact.length ? exact : catalog.filter(function (entry) {
+        return code !== '' && entry.article === code;
+      })).slice(0, 12);
       if (!matches.length) {
         close();
+        if (row) {
+          row.dataset.productChoiceRequired = '1';
+          delete row.dataset.productId;
+          var nameInput = row.querySelector('.product-name');
+          if (nameInput && nameInput.value === raw) nameInput.value = '';
+        }
         warning.textContent = raw ? 'Bu barkod tanımlı ürün listesinde bulunamadı. Ürün adını seçin veya yazın.' : '';
         warning.hidden = !raw;
         return;
       }
       if (matches.length === 1) {
-        close();
+        current = input;
         warning.hidden = true;
         warning.textContent = '';
+        choose(0);
         return;
       }
-      warning.textContent = 'Bu barkod ' + matches.length + ' üründe kayıtlı. Doğru ürünü seçin.';
+      if (row) {
+        row.dataset.productChoiceRequired = '1';
+        delete row.dataset.productId;
+        var ambiguousName = row.querySelector('.product-name');
+        if (ambiguousName && ambiguousName.value === raw) ambiguousName.value = '';
+      }
+      warning.textContent = 'Bu barkod ' + matches.length + ' üründe kayıtlı. 5\'li / 6\'lı gibi doğru ürünü seçin.';
       warning.hidden = false;
     } else {
       var query = normalize(input.value);
@@ -214,9 +229,17 @@
       event.preventDefault();
       selected = (selected + (event.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length;
       highlight();
-    } else if (event.key === 'Enter' && selected >= 0) {
+    } else if (event.key === 'Enter') {
       event.preventDefault();
-      choose(selected);
+      event.stopPropagation();
+      if (selected >= 0) {
+        choose(selected);
+      } else if (matches.length > 1) {
+        selected = 0;
+        highlight();
+        warning.textContent = 'Aynı barkodda birden fazla ürün var. Doğru ürünü seç; ok tuşlarıyla değiştirip Enter ile onaylayabilirsin.';
+        warning.hidden = false;
+      }
     } else if (event.key === 'Escape') {
       event.preventDefault();
       close();
