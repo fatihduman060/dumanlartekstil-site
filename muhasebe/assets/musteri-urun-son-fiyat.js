@@ -45,7 +45,15 @@
     var type=norm(row.querySelector('.product-type')?.value);
     if(barcode){
       var exacts=list.filter(function(p){return String(p.barcode||'').trim()===barcode;});
-      if(exacts.length)return unique(exacts);
+      if(exacts.length===1)return exacts[0];
+      if(exacts.length>1){
+        var narrowed=exacts.filter(function(p){
+          if(name&&norm(p.name)!==name)return false;
+          return !type||!norm(p.product_type)||norm(p.product_type)===type;
+        });
+        if(narrowed.length===1)return narrowed[0];
+        return null;
+      }
       if(!/^86992348[0-9]{5}$/.test(barcode)&&!/^\d{4}$/.test(barcode))return null;
     }
     var code=article(name)||article(barcode)||article(type);
@@ -101,16 +109,36 @@
     var name=row.querySelector('.product-name'),barcode=row.querySelector('.product-barcode'),type=row.querySelector('.product-type');
     var value=source==='barcode'?String(barcode.value||'').trim():norm(name.value);
     var code=article(value);
-    var product=unique(products.filter(function(p){return source==='barcode'?String(p.barcode||'').trim()===value:norm(p.name)===value;}));
+    var candidates=products.filter(function(p){return source==='barcode'?String(p.barcode||'').trim()===value:norm(p.name)===value;});
+    var product=unique(candidates);
+    if(!product&&source==='barcode'&&candidates.length>1){
+      name.value='';
+      row.dataset.productChoiceRequired='1';
+      row.dispatchEvent(new CustomEvent('document:barcode-ambiguous',{bubbles:true,detail:{barcode:value}}));
+      return null;
+    }
     if(!product&&code)product=unique(products.filter(function(p){return productArticle(p)===code;}));
     if(!product&&allowPartial&&source==='name'&&value.length>=3){
       var words=value.split(' ');
       var matches=products.filter(function(p){var label=norm(p.name);return words.every(function(w){return label.includes(w);});});
       if(matches.length===1)product=matches[0];
     }
-    if(product){name.value=product.name||'';barcode.value=product.barcode||'';}
-    else if(source==='name'){barcode.value='';}
-    else if(source==='barcode'){name.value=value;}
+    if(product){
+      name.value=product.name||'';
+      barcode.value=product.barcode||'';
+      if(type&&product.product_type)type.value=product.product_type||'';
+      row.dataset.productId=String(Number(product.id||0));
+      delete row.dataset.productChoiceRequired;
+    }else if(source==='name'){
+      barcode.value='';
+      delete row.dataset.productId;
+      delete row.dataset.productChoiceRequired;
+    }else if(source==='barcode'){
+      name.value='';
+      delete row.dataset.productId;
+      row.dataset.productChoiceRequired='1';
+      row.dispatchEvent(new CustomEvent('document:barcode-not-found',{bubbles:true,detail:{barcode:value}}));
+    }
     return product;
   }
   function defineProduct(row){
@@ -159,6 +187,15 @@
   if(currencySelect)currencySelect.addEventListener('change',changeCurrencyContext);
   form.addEventListener('submit',function(e){
     applyAll();
+    var unresolved=Array.prototype.find.call(body.querySelectorAll('tr'),function(row){
+      return row.dataset.productChoiceRequired==='1'&&String(row.querySelector('.product-barcode')?.value||'').trim()!=='';
+    });
+    if(unresolved){
+      e.preventDefault();
+      status.textContent='Aynı barkodla birden fazla ürün var veya barkod tanımsız. Ürün seçimini tamamlayın.';
+      var target=unresolved.querySelector('.product-barcode');if(target)target.focus();
+      return;
+    }
     if(pending||definePending){e.preventDefault();status.textContent='Müşteri fiyatları yükleniyor. Tamamlanınca tekrar Kaydet’e basın.';}
   });
   load();
