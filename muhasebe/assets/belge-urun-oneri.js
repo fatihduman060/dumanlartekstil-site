@@ -12,12 +12,16 @@
       .trim().replace(/\s+/g, ' ');
   }
 
+  function articleFromValue(value) {
+    var text = String(value || '').trim();
+    var fromBarcode = text.match(/^86992348(\d{4})\d$/);
+    if (fromBarcode) return fromBarcode[1];
+    var direct = text.match(/^\s*(\d{4})(?=\D|$)/);
+    return direct ? direct[1] : '';
+  }
+
   function article(product) {
-    var name = String(product.name || '');
-    var fromName = name.match(/^\s*(\d{4})(?=\D|$)/);
-    if (fromName) return fromName[1];
-    var fromBarcode = String(product.barcode || '').match(/^86992348(\d{4})\d$/);
-    return fromBarcode ? fromBarcode[1] : '';
+    return articleFromValue(product.name) || articleFromValue(product.barcode);
   }
 
   var catalog = products.map(function (product) {
@@ -27,7 +31,7 @@
   style.textContent = '.document-product-options{position:fixed;z-index:10000;max-height:300px;overflow:auto;padding:5px;border:1px solid #cbd9cf;border-radius:12px;background:#fff;box-shadow:0 12px 30px rgba(7,27,30,.18)}' +
     '.document-product-options[hidden]{display:none!important}.document-product-option{display:block;width:100%;padding:9px 11px;border:0;border-radius:8px;background:#fff;color:#173f29;text-align:left;cursor:pointer}' +
     '.document-product-option:hover,.document-product-option[aria-selected="true"]{background:#eaf5ed}.document-product-option strong{display:block;font-size:13px;line-height:1.3}' +
-    '.document-product-option small{display:block;margin-top:3px;color:#657367;font-size:11px}';
+    '.document-product-option small{display:block;margin-top:3px;color:#657367;font-size:11px}.document-product-warning{display:block;margin:7px 0;color:#9a5b13;font-size:11px;font-weight:800}';
   document.head.appendChild(style);
 
   var popup = document.createElement('div');
@@ -36,6 +40,10 @@
   popup.setAttribute('role', 'listbox');
   popup.hidden = true;
   document.body.appendChild(popup);
+  var warning = document.createElement('small');
+  warning.className = 'document-product-warning';
+  warning.hidden = true;
+  table.insertAdjacentElement('afterend', warning);
   var current = null;
   var matches = [];
   var selected = -1;
@@ -96,24 +104,54 @@
     if (!entry || !current) return;
     var input = current;
     var row = input.closest('tr');
+    var name = row && row.querySelector('.product-name');
     var barcode = row && row.querySelector('.product-barcode');
-    input.value = String(entry.product.name || '');
-    if (barcode) barcode.value = entry.barcode;
-    input.dispatchEvent(new Event('input', {bubbles: true}));
-    (barcode && entry.barcode ? barcode : input).dispatchEvent(new Event('change', {bubbles: true}));
+    var type = row && row.querySelector('.product-type');
+    if (!row || !name || !barcode) return;
+    name.value = String(entry.product.name || '');
+    barcode.value = entry.barcode;
+    if (type && entry.product.product_type) type.value = String(entry.product.product_type || '');
+    row.dataset.productId = String(Number(entry.product.id || 0));
+    delete row.dataset.productChoiceRequired;
+    warning.hidden = true;
+    warning.textContent = '';
+    name.dispatchEvent(new Event('input', {bubbles: true}));
+    name.dispatchEvent(new CustomEvent('document:product-selected', {bubbles: true, detail: {product_id: Number(entry.product.id || 0)}}));
     input.focus();
     close();
   }
 
   function show(input) {
-    var query = normalize(input.value);
-    if (query.length < 2) { close(); return; }
-    var words = query.split(' ');
-    matches = catalog.map(function (entry) { return {entry: entry, score: rank(entry, query, words)}; })
-      .filter(function (item) { return item.score > 0; })
-      .sort(function (a, b) { return b.score - a.score || a.entry.name.localeCompare(b.entry.name, 'tr'); })
-      .slice(0, 8).map(function (item) { return item.entry; });
-    if (!matches.length) { close(); return; }
+    var isBarcode = input.classList.contains('product-barcode');
+    if (isBarcode) {
+      var raw = String(input.value || '').trim();
+      var code = articleFromValue(raw);
+      matches = catalog.filter(function (entry) {
+        return entry.barcode === raw || (code !== '' && entry.article === code);
+      }).slice(0, 12);
+      if (!matches.length) {
+        close();
+        warning.textContent = raw ? 'Bu barkod tanımlı ürün listesinde bulunamadı. Ürün adını seçin veya yazın.' : '';
+        warning.hidden = !raw;
+        return;
+      }
+      if (matches.length === 1) {
+        warning.hidden = true;
+        warning.textContent = '';
+        return;
+      }
+      warning.textContent = 'Bu barkod ' + matches.length + ' üründe kayıtlı. Doğru ürünü seçin.';
+      warning.hidden = false;
+    } else {
+      var query = normalize(input.value);
+      if (query.length < 2) { close(); return; }
+      var words = query.split(' ');
+      matches = catalog.map(function (entry) { return {entry: entry, score: rank(entry, query, words)}; })
+        .filter(function (item) { return item.score > 0; })
+        .sort(function (a, b) { return b.score - a.score || a.entry.name.localeCompare(b.entry.name, 'tr'); })
+        .slice(0, 8).map(function (item) { return item.entry; });
+      if (!matches.length) { close(); return; }
+    }
     if (current && current !== input) current.setAttribute('aria-expanded', 'false');
     current = input;
     current.setAttribute('role', 'combobox');
@@ -132,7 +170,7 @@
       var title = document.createElement('strong');
       title.textContent = entry.product.name;
       var detail = document.createElement('small');
-      detail.textContent = [entry.article ? 'Artikel: ' + entry.article : '', entry.barcode ? 'Barkod: ' + entry.barcode : ''].filter(Boolean).join(' · ');
+      detail.textContent = [entry.article ? 'Artikel: ' + entry.article : '', entry.barcode ? 'Barkod: ' + entry.barcode : '', entry.product.product_type ? String(entry.product.product_type) : ''].filter(Boolean).join(' · ');
       option.appendChild(title);
       if (detail.textContent) option.appendChild(detail);
       option.addEventListener('pointerdown', function (event) { event.preventDefault(); choose(index); });
@@ -144,12 +182,30 @@
 
   table.querySelectorAll('.product-name').forEach(function (input) { input.removeAttribute('list'); });
   table.addEventListener('focusin', function (event) {
-    if (!event.target.classList.contains('product-name')) return;
-    event.target.removeAttribute('list');
-    show(event.target);
+    if (event.target.classList.contains('product-name')) {
+      event.target.removeAttribute('list');
+      show(event.target);
+    }
   });
   table.addEventListener('input', function (event) {
     if (event.target.classList.contains('product-name')) show(event.target);
+    if (event.target.classList.contains('product-barcode')) {
+      var raw = String(event.target.value || '').trim();
+      if (raw.length >= 4) show(event.target);
+    }
+  });
+  table.addEventListener('change', function (event) {
+    if (event.target.classList.contains('product-barcode')) show(event.target);
+  });
+  table.addEventListener('document:barcode-ambiguous', function (event) {
+    var row = event.target.closest('tr');
+    var input = row && row.querySelector('.product-barcode');
+    if (input) show(input);
+  });
+  table.addEventListener('document:barcode-not-found', function (event) {
+    var row = event.target.closest('tr');
+    var input = row && row.querySelector('.product-barcode');
+    if (input) show(input);
   });
   table.addEventListener('keydown', function (event) {
     if (event.target !== current || popup.hidden) return;
