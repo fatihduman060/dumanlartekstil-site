@@ -82,38 +82,52 @@ function urun_define(string $name, string $type = '', string $barcode = ''): arr
         // Acquire the SQLite write lock before identity lookup, including concurrent requests.
         $pdo->exec('UPDATE offer_products SET id=id WHERE id=-1');
         $products = $pdo->query('SELECT * FROM offer_products ORDER BY id')->fetchAll();
-        $found = urun_match($products, $name, $type, $barcode);
-        if ($found) {
-            if (!(int)$found['is_active']) {
+        $article = urun_article(['name'=>$name,'barcode'=>$barcode,'product_type'=>$type]);
+        $barcode = teklif_normalize_barcode($barcode, $name, $type);
+
+        // Aynı artikel/barkod birden fazla paket varyantında kullanılabilir
+        // (örn. 6004 2'li / 6004 4'lü). Ürün kimliğini yalnız artikel veya
+        // barkoddan değil, kanonik ürün adından ayır. Aynı ad tekrar girilirse
+        // mükerrer kart açma; farklı ad ise yeni varyant olarak kaydedilebilir.
+        $sameName = null;
+        foreach ($products as $p) {
+            if (urun_norm((string)($p['name'] ?? '')) === urun_norm($name)) {
+                $sameName = $p;
+                break;
+            }
+        }
+        if ($sameName) {
+            if (!(int)$sameName['is_active']) {
                 if (urun_document_sync_context()) {
                     if (function_exists('log_action')) {
                         log_action('Pasif tanımlı ürün senkronu atlandı', $name . ($barcode !== '' ? ' / ' . $barcode : ''));
                     }
                     if ($owns) $pdo->commit();
-                    // Belge satırı korunur; pasif ürün kartı yeniden etkinleştirilmez veya güncellenmez.
                     return ['id'=>0, 'name'=>$name, 'barcode'=>$barcode, 'product_type'=>$type, 'is_active'=>0];
                 }
-                throw new RuntimeException('Ürün pasif. Ürün kaydını kontrol edin.');
+                throw new RuntimeException('Bu ürün adı pasif bir kartta kayıtlı. Ürün kaydını kontrol edin.');
             }
             if ($owns) $pdo->commit();
-            return $found;
+            return $sameName;
         }
-        // Refuse ambiguous identifiers instead of manufacturing another duplicate.
-        $article = urun_article(['name'=>$name,'barcode'=>$barcode,'product_type'=>$type]);
-        $barcode = teklif_normalize_barcode($barcode, $name, $type);
-        foreach ($products as $p) {
-            if (($barcode !== '' && $barcode === (string)$p['barcode']) || ($article !== '' && $article === urun_article($p)) || urun_norm($name) === urun_norm($p['name'])) {
-                if (urun_document_sync_context()) {
+
+        // Belge kaydının arka plan senkronu, mevcut artikel/barkodla çakışan
+        // yeni bir varyantı kendiliğinden üretmesin. Yeni varyant yalnız kullanıcı
+        // açıkça ürün tanımladığında oluşturulsun.
+        if (urun_document_sync_context()) {
+            foreach ($products as $p) {
+                $sameBarcode = $barcode !== '' && $barcode === trim((string)($p['barcode'] ?? ''));
+                $sameArticle = $article !== '' && $article === urun_article($p);
+                if ($sameBarcode || $sameArticle) {
                     if (function_exists('log_action')) {
-                        log_action('Tanımlı ürün eşleştirmesi atlandı', $name . ($barcode !== '' ? ' / ' . $barcode : ''));
+                        log_action('Tanımlı ürün varyant senkronu atlandı', $name . ($barcode !== '' ? ' / ' . $barcode : ''));
                     }
                     if ($owns) $pdo->commit();
-                    // teklif_save_product_suggestion yalnız id alanını kullanır; 0 no-op'tur.
                     return ['id'=>0, 'name'=>$name, 'barcode'=>$barcode, 'product_type'=>$type, 'is_active'=>1];
                 }
-                throw new RuntimeException('Ürün bilgileri birden fazla veya çelişen kayıtla eşleşiyor. Tanımlı Ürün Listesi’ni kontrol edin.');
             }
         }
+
         $pdo->prepare('INSERT INTO offer_products(name,barcode,product_type,default_unit_price,is_active,created_at,updated_at) VALUES(?,?,?,0,1,?,?)')->execute([$name,$barcode,$type,now(),now()]);
         $id = (int)$pdo->lastInsertId();
         $s = $pdo->prepare('SELECT * FROM offer_products WHERE id=?'); $s->execute([$id]); $found = $s->fetch();
