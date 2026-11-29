@@ -94,33 +94,41 @@ try {
         $now = now();
         $userId = current_user()['id'] ?? null;
         $pdo = db();
+        ensure_column($pdo, 'pos_products', 'scan_barcode', 'TEXT');
 
         if ($id <= 0) {
-            $existingStmt = $pdo->prepare("SELECT id,name,variant_name,COALESCE(product_source,'pos') AS product_source,is_active FROM pos_products WHERE barcode=? LIMIT 1");
-            $existingStmt->execute([$barcode]);
-            $existing = $existingStmt->fetch();
-            if ($existing) {
-                if ((string)$existing['product_source'] !== 'pos' || (int)$existing['is_active'] !== 1) {
-                    $id = (int)$existing['id'];
-                } else {
-                    $existingName = trim((string)$existing['name']);
-                    $existingVariant = trim((string)($existing['variant_name'] ?? ''));
+            $sameBarcode = pos_primary_barcode_usage($barcode, 0);
+            if ($sameBarcode) {
+                if ($variant === '') {
+                    $first = $sameBarcode[0];
+                    $existingName = trim((string)$first['name']);
+                    $existingVariant = trim((string)($first['variant_name'] ?? ''));
                     if ($existingVariant !== '') $existingName .= ' - ' . $existingVariant;
-                    throw new RuntimeException('Bu barkod daha önce kullanıldı. ' . $barcode . ' barkodu “' . $existingName . '” ürününde ana barkod olarak kullanılıyor.');
+                    throw new RuntimeException('Bu barkod mevcut üründe kullanılıyor: “' . $existingName . '”. Yeni paket açacaksan Beden / Varyant alanına örn. 2\'li yaz.');
+                }
+                foreach ($sameBarcode as $existing) {
+                    if (mb_strtolower(trim((string)$existing['name']), 'UTF-8') === mb_strtolower($name, 'UTF-8')
+                        && mb_strtolower(trim((string)($existing['variant_name'] ?? '')), 'UTF-8') === mb_strtolower($variant, 'UTF-8')) {
+                        throw new RuntimeException('Bu ürün ve varyant zaten kayıtlı: ' . $name . ' - ' . $variant . '.');
+                    }
                 }
             }
         }
-        pos_assert_barcodes_available(array_merge([$barcode], $extraBarcodes), $id);
+
+        // Ana okutma barkodu paket varyantları arasında ortak olabilir.
+        // Ek barkodlar ise belirsiz tarama yaratmaması için benzersiz kalır.
+        pos_assert_extra_barcodes_available($extraBarcodes, $id);
 
         $pdo->beginTransaction();
         try {
             if ($id > 0) {
-                $stmt = $pdo->prepare("UPDATE pos_products SET barcode=?,name=?,variant_name=?,sale_price=?,vat_rate=?,stock_quantity=?,track_stock=?,product_source='pos',is_active=1,created_by=COALESCE(created_by,?),updated_at=? WHERE id=?");
+                $stmt = $pdo->prepare("UPDATE pos_products SET scan_barcode=?,name=?,variant_name=?,sale_price=?,vat_rate=?,stock_quantity=?,track_stock=?,product_source='pos',is_active=1,created_by=COALESCE(created_by,?),updated_at=? WHERE id=?");
                 $stmt->execute([$barcode,$name,$variant,$price,$vatRate,$stock,$trackStock,$userId,$now,$id]);
                 if ($stmt->rowCount() < 1) throw new RuntimeException('Ürün kaydı bulunamadı.');
             } else {
-                $pdo->prepare("INSERT INTO pos_products (barcode,name,variant_name,sale_price,vat_rate,stock_quantity,track_stock,is_active,product_source,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,1,'pos',?,?,?)")
-                    ->execute([$barcode,$name,$variant,$price,$vatRate,$stock,$trackStock,$userId,$now,$now]);
+                $storageBarcode = pos_storage_barcode_for_new($barcode, $name, $variant);
+                $pdo->prepare("INSERT INTO pos_products (barcode,scan_barcode,name,variant_name,sale_price,vat_rate,stock_quantity,track_stock,is_active,product_source,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,1,'pos',?,?,?)")
+                    ->execute([$storageBarcode,$barcode,$name,$variant,$price,$vatRate,$stock,$trackStock,$userId,$now,$now]);
                 $id = (int)$pdo->lastInsertId();
             }
             $pdo->prepare("DELETE FROM pos_product_barcodes WHERE product_id=?")->execute([$id]);
@@ -159,7 +167,7 @@ try {
             $removalReason = '1 adet barkod düzeltmesi — açıklama istenmedi';
         }
 
-        $itemStmt = db()->prepare("SELECT id,name,variant_name,barcode,sale_price FROM pos_products WHERE id=? LIMIT 1");
+        $itemStmt = db()->prepare("SELECT id,name,variant_name,COALESCE(NULLIF(scan_barcode,''),barcode) AS barcode,sale_price FROM pos_products WHERE id=? LIMIT 1");
         $loggedItems = [];
         $cartTotal = 0.0;
         foreach ($rawItems as $rawItem) {
@@ -508,7 +516,8 @@ try {
         $lineStmt = $pdo->prepare("INSERT INTO pos_sale_items (sale_id,product_id,barcode,product_name,quantity,unit_price,vat_rate,line_total) VALUES (?,?,?,?,?,?,?,?)");
         foreach ($items as $item) {
             $p = $item['product'];
-            $lineStmt->execute([$saleId,(int)$p['id'],$p['barcode'],$item['display_name'],$item['quantity'],(float)$p['sale_price'],(float)$p['vat_rate'],$item['line_total']]);
+            $saleBarcode = trim((string)($p['scan_barcode'] ?? '')) ?: (string)$p['barcode'];
+            $lineStmt->execute([$saleId,(int)$p['id'],$saleBarcode,$item['display_name'],$item['quantity'],(float)$p['sale_price'],(float)$p['vat_rate'],$item['line_total']]);
             if ((int)$p['track_stock'] === 1) {
                 $pdo->prepare("UPDATE pos_products SET stock_quantity=stock_quantity-?,updated_at=? WHERE id=?")
                     ->execute([$item['quantity'],now(),(int)$p['id']]);
