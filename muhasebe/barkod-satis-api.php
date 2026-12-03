@@ -302,14 +302,14 @@ try {
                 WHERE CAST(ROUND(? * 100, 0) AS INTEGER) <= (
                     SELECT CAST(ROUND(COALESCE(SUM(CASE
                         WHEN COALESCE(is_cancelled,0)=0 AND entry_type='debt' THEN amount
-                        WHEN COALESCE(is_cancelled,0)=0 AND entry_type='payment' THEN -amount
+                        WHEN COALESCE(is_cancelled,0)=0 AND entry_type IN ('payment','return') THEN -amount
                         ELSE 0 END),0) * 100, 0) AS INTEGER)
                     FROM store_credit_entries WHERE person_id=?
                 )
                 AND (
                     SELECT CAST(ROUND(COALESCE(SUM(CASE
                         WHEN COALESCE(is_cancelled,0)=0 AND entry_type='debt' THEN amount
-                        WHEN COALESCE(is_cancelled,0)=0 AND entry_type='payment' THEN -amount
+                        WHEN COALESCE(is_cancelled,0)=0 AND entry_type IN ('payment','return') THEN -amount
                         ELSE 0 END),0) * 100, 0) AS INTEGER)
                     FROM store_credit_entries WHERE person_id=?
                 ) > 0");
@@ -367,6 +367,12 @@ try {
             $stmt->execute([$saleId]);
             $sale = $stmt->fetch();
             if (!$sale) throw new RuntimeException('Satış bulunamadı veya daha önce silinmiş.');
+            $returnTable = $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='store_credit_returns' LIMIT 1")->fetchColumn();
+            if ($returnTable) {
+                $returnStmt = $pdo->prepare('SELECT 1 FROM store_credit_returns WHERE sale_id=? LIMIT 1');
+                $returnStmt->execute([$saleId]);
+                if ($returnStmt->fetchColumn()) throw new RuntimeException('Bu satışın ürün iadesi var. Stok ve veresiye bakiyesi bozulmaması için satış iptal edilemez.');
+            }
 
             $itemStmt = $pdo->prepare("SELECT i.product_id,i.quantity,p.track_stock FROM pos_sale_items i LEFT JOIN pos_products p ON p.id=i.product_id WHERE i.sale_id=?");
             $itemStmt->execute([$saleId]);

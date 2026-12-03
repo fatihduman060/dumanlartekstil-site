@@ -56,7 +56,7 @@ function pos_credit_people_with_balance(): array
     $sql = "SELECT p.id,p.full_name,
         COALESCE(SUM(CASE
             WHEN COALESCE(e.is_cancelled,0)=0 AND e.entry_type='debt' THEN e.amount
-            WHEN COALESCE(e.is_cancelled,0)=0 AND e.entry_type='payment' THEN -e.amount
+            WHEN COALESCE(e.is_cancelled,0)=0 AND e.entry_type IN ('payment','return') THEN -e.amount
             ELSE 0 END),0) AS balance
         FROM store_credit_people p
         LEFT JOIN store_credit_entries e ON e.person_id=p.id
@@ -64,7 +64,7 @@ function pos_credit_people_with_balance(): array
         GROUP BY p.id,p.full_name
         HAVING COALESCE(SUM(CASE
             WHEN COALESCE(e.is_cancelled,0)=0 AND e.entry_type='debt' THEN e.amount
-            WHEN COALESCE(e.is_cancelled,0)=0 AND e.entry_type='payment' THEN -e.amount
+            WHEN COALESCE(e.is_cancelled,0)=0 AND e.entry_type IN ('payment','return') THEN -e.amount
             ELSE 0 END),0) > 0.004
         ORDER BY p.full_name ASC";
     return db()->query($sql)->fetchAll() ?: [];
@@ -86,7 +86,7 @@ function pos_credit_person_with_balance(int $personId): ?array
     $stmt = db()->prepare("SELECT p.id,p.full_name,
         COALESCE(SUM(CASE
             WHEN COALESCE(e.is_cancelled,0)=0 AND e.entry_type='debt' THEN e.amount
-            WHEN COALESCE(e.is_cancelled,0)=0 AND e.entry_type='payment' THEN -e.amount
+            WHEN COALESCE(e.is_cancelled,0)=0 AND e.entry_type IN ('payment','return') THEN -e.amount
             ELSE 0 END),0) AS balance
         FROM store_credit_people p
         LEFT JOIN store_credit_entries e ON e.person_id=p.id

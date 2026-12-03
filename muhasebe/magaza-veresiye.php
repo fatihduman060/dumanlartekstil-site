@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/layout.php';
 require_once __DIR__ . '/magaza-odeme-dagilim-lib.php';
+require_once __DIR__ . '/personel-veresiye-iade-lib.php';
 require_login();
 
 function pv_normalize_name($name)
@@ -103,7 +104,7 @@ function pv_daily_sync($date, $type, $paymentMethod, $delta)
 
 function pv_person($id)
 {
-    $stmt = db()->prepare("SELECT p.*, COALESCE(SUM(CASE WHEN e.is_cancelled=0 AND e.entry_type='debt' THEN e.amount WHEN e.is_cancelled=0 AND e.entry_type='payment' THEN -e.amount ELSE 0 END),0) AS balance
+    $stmt = db()->prepare("SELECT p.*, COALESCE(SUM(CASE WHEN e.is_cancelled=0 AND e.entry_type='debt' THEN e.amount WHEN e.is_cancelled=0 AND e.entry_type IN ('payment','return') THEN -e.amount ELSE 0 END),0) AS balance
         FROM store_credit_people p LEFT JOIN store_credit_entries e ON e.person_id=p.id WHERE p.id=? GROUP BY p.id LIMIT 1");
     $stmt->execute([(int)$id]);
     return $stmt->fetch() ?: null;
@@ -113,7 +114,7 @@ function pv_balance_cents(int $personId): int
 {
     $stmt = db()->prepare("SELECT COALESCE(SUM(CASE
         WHEN COALESCE(is_cancelled,0)=0 AND entry_type='debt' THEN amount
-        WHEN COALESCE(is_cancelled,0)=0 AND entry_type='payment' THEN -amount
+        WHEN COALESCE(is_cancelled,0)=0 AND entry_type IN ('payment','return') THEN -amount
         ELSE 0 END),0)
         FROM store_credit_entries WHERE person_id=?");
     $stmt->execute([$personId]);
@@ -131,14 +132,14 @@ function pv_guarded_payment_insert(int $personId, float $amount, string $date, s
         WHERE CAST(ROUND(? * 100, 0) AS INTEGER) <= (
             SELECT CAST(ROUND(COALESCE(SUM(CASE
                 WHEN COALESCE(is_cancelled,0)=0 AND entry_type='debt' THEN amount
-                WHEN COALESCE(is_cancelled,0)=0 AND entry_type='payment' THEN -amount
+                WHEN COALESCE(is_cancelled,0)=0 AND entry_type IN ('payment','return') THEN -amount
                 ELSE 0 END),0) * 100, 0) AS INTEGER)
             FROM store_credit_entries WHERE person_id=?
         )
         AND (
             SELECT CAST(ROUND(COALESCE(SUM(CASE
                 WHEN COALESCE(is_cancelled,0)=0 AND entry_type='debt' THEN amount
-                WHEN COALESCE(is_cancelled,0)=0 AND entry_type='payment' THEN -amount
+                WHEN COALESCE(is_cancelled,0)=0 AND entry_type IN ('payment','return') THEN -amount
                 ELSE 0 END),0) * 100, 0) AS INTEGER)
             FROM store_credit_entries WHERE person_id=?
         ) > 0";
@@ -204,6 +205,14 @@ function pv_credit_schedules(array $personIds, bool $withSaleDetails = false): a
     if (!$personIds) return [];
 
     $placeholders = implode(',', array_fill(0, count($personIds), '?'));
+    $returnStmt = db()->prepare("SELECT s.credit_entry_id,COALESCE(SUM(r.amount),0) AS amount
+        FROM store_credit_returns r JOIN pos_sales s ON s.id=r.sale_id
+        WHERE r.person_id IN (" . $placeholders . ") GROUP BY s.credit_entry_id");
+    $returnStmt->execute($personIds);
+    $returnedByEntry = [];
+    foreach ($returnStmt->fetchAll() ?: [] as $returnRow) {
+        $returnedByEntry[(int)$returnRow['credit_entry_id']] = round((float)$returnRow['amount'], 2);
+    }
     $stmt = db()->prepare("SELECT id,person_id,entry_type,amount,entry_date,payment_method,description
         FROM store_credit_entries
         WHERE person_id IN (" . $placeholders . ")
@@ -223,13 +232,15 @@ function pv_credit_schedules(array $personIds, bool $withSaleDetails = false): a
 
         $amount = round(max(0, (float)$entry['amount']), 2);
         if (($entry['entry_type'] ?? '') === 'debt') {
+            $returned = min($amount, (float)($returnedByEntry[(int)$entry['id']] ?? 0));
             $schedules[$personId][] = [
                 'entry_id'=>(int)$entry['id'],
                 'entry_date'=>(string)$entry['entry_date'],
                 'description'=>(string)($entry['description'] ?? ''),
                 'amount'=>$amount,
+                'returned'=>$returned,
                 'paid'=>0.0,
-                'remaining'=>$amount,
+                'remaining'=>round($amount - $returned, 2),
                 'sale_id'=>0,
                 'receipt_no'=>'',
                 'items'=>[],
@@ -320,11 +331,29 @@ function pv_credit_schedules(array $personIds, bool $withSaleDetails = false): a
 }
 
 pv_db_ensure();
+pv_return_ensure();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     require_store_sales_write();
     require_csrf();
     $action = trim((string)($_POST['action'] ?? ''));
+
+    if ($action === 'return_item') {
+        $personId = (int)($_POST['person_id'] ?? 0);
+        try {
+            $result = pv_return_save(
+                $personId,
+                (int)($_POST['sale_item_id'] ?? 0),
+                decimal_from_input($_POST['quantity'] ?? 0),
+                (string)($_POST['reason'] ?? ''),
+                (string)($_POST['source_token'] ?? '')
+            );
+            flash('success', !empty($result['duplicate']) ? 'Bu iade zaten kaydedilmişti.' : 'Ürün iadesi kaydedildi; veresiye borcu ve stok güncellendi.');
+        } catch (Throwable $e) {
+            flash('error', $e->getMessage());
+        }
+        redirect('magaza-veresiye.php?person=' . $personId . '&focus=person');
+    }
 
     if ($action === 'add_person') {
         $name = preg_replace('/\s+/u', ' ', trim((string)($_POST['full_name'] ?? '')));
@@ -435,6 +464,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $stmt->execute([$id]);
         $entry = $stmt->fetch() ?: null;
         if ($entry) {
+            if ((string)$entry['entry_type'] === 'return') {
+                flash('error', 'Ürün iadesi bu listeden iptal edilemez; stok ve satış toplamı korunuyor.');
+                redirect('magaza-veresiye.php?person=' . (int)$entry['person_id']);
+            }
             $linkedSaleId = pv_pos_sale_id_for_credit_entry($id);
             if ($linkedSaleId > 0) {
                 flash('error', 'Barkodlu Satıştan oluşan veresiye kaydı buradan iptal edilemez. Satış iptali Barkodlu Satış fişi üzerinden yapılmalıdır.');
@@ -462,7 +495,7 @@ $q = trim((string)($_GET['q'] ?? ''));
 $people = [];
 if ($q !== '') {
     $normalizedQuery = pv_normalize_name($q);
-    $stmt = db()->prepare("SELECT p.*, COALESCE(SUM(CASE WHEN e.is_cancelled=0 AND e.entry_type='debt' THEN e.amount WHEN e.is_cancelled=0 AND e.entry_type='payment' THEN -e.amount ELSE 0 END),0) AS balance
+    $stmt = db()->prepare("SELECT p.*, COALESCE(SUM(CASE WHEN e.is_cancelled=0 AND e.entry_type='debt' THEN e.amount WHEN e.is_cancelled=0 AND e.entry_type IN ('payment','return') THEN -e.amount ELSE 0 END),0) AS balance
         FROM store_credit_people p LEFT JOIN store_credit_entries e ON e.person_id=p.id
         WHERE p.is_active=1 AND p.search_name LIKE ?
         GROUP BY p.id
@@ -472,7 +505,7 @@ if ($q !== '') {
     $found = $stmt->fetch();
     if ($found) $people[] = $found;
 } else {
-    $stmt = db()->query("SELECT p.*, COALESCE(SUM(CASE WHEN e.is_cancelled=0 AND e.entry_type='debt' THEN e.amount WHEN e.is_cancelled=0 AND e.entry_type='payment' THEN -e.amount ELSE 0 END),0) AS balance
+    $stmt = db()->query("SELECT p.*, COALESCE(SUM(CASE WHEN e.is_cancelled=0 AND e.entry_type='debt' THEN e.amount WHEN e.is_cancelled=0 AND e.entry_type IN ('payment','return') THEN -e.amount ELSE 0 END),0) AS balance
         FROM store_credit_people p LEFT JOIN store_credit_entries e ON e.person_id=p.id
         WHERE p.is_active=1 GROUP BY p.id ORDER BY p.full_name");
     $people = $stmt->fetchAll() ?: [];
@@ -497,7 +530,11 @@ foreach ($peopleSchedules as $personId => $scheduleRows) {
 $selectedSchedule = [];
 $selectedOpenDebts = [];
 $selectedOverdue = 0.0;
+$selectedReturnItems = [];
 if ($selected) {
+    $selectedReturnItems = array_values(array_filter(pv_return_items($selectedId), static function ($item) {
+        return (float)$item['available_quantity'] > 0.0001;
+    }));
     $selectedSchedules = pv_credit_schedules([$selectedId], true);
     $selectedSchedule = $selectedSchedules[$selectedId] ?? [];
     foreach ($selectedSchedule as $scheduleRow) {
@@ -534,15 +571,16 @@ $dailyGroups = [];
 foreach ($dailyRows as $dailyRow) {
     $day = (string)$dailyRow['entry_date'];
     if (!isset($dailyGroups[$day])) {
-        $dailyGroups[$day] = ['debt'=>0.0, 'payment'=>0.0, 'items'=>[]];
+        $dailyGroups[$day] = ['debt'=>0.0, 'payment'=>0.0, 'return'=>0.0, 'items'=>[]];
     }
     if (($dailyRow['entry_type'] ?? '') === 'debt') $dailyGroups[$day]['debt'] += (float)$dailyRow['amount'];
-    else $dailyGroups[$day]['payment'] += (float)$dailyRow['amount'];
+    elseif (($dailyRow['entry_type'] ?? '') === 'payment') $dailyGroups[$day]['payment'] += (float)$dailyRow['amount'];
+    elseif (($dailyRow['entry_type'] ?? '') === 'return') $dailyGroups[$day]['return'] += (float)$dailyRow['amount'];
     $dailyGroups[$day]['items'][] = $dailyRow;
 }
 
 $totals = db()->query("SELECT COUNT(DISTINCT p.id) AS people,
-    COALESCE(SUM(CASE WHEN e.is_cancelled=0 AND e.entry_type='debt' THEN e.amount WHEN e.is_cancelled=0 AND e.entry_type='payment' THEN -e.amount ELSE 0 END),0) AS balance
+    COALESCE(SUM(CASE WHEN e.is_cancelled=0 AND e.entry_type='debt' THEN e.amount WHEN e.is_cancelled=0 AND e.entry_type IN ('payment','return') THEN -e.amount ELSE 0 END),0) AS balance
     FROM store_credit_people p LEFT JOIN store_credit_entries e ON e.person_id=p.id WHERE p.is_active=1")->fetch() ?: ['people'=>0,'balance'=>0];
 
 page_header('Personel Veresiye', 'magaza');
@@ -555,7 +593,11 @@ body.store-sales-user .main>.pv-daily{display:grid!important}
 body.store-sales-user .main>.alert{display:block!important}
 .pv-head{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:16px}.pv-head h2{margin:0}.pv-head p{margin:5px 0 0;color:#67736b}.pv-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:16px}.pv-summary article{padding:15px;border:1px solid #dbe5de;border-radius:15px;background:#fff}.pv-summary span{font-size:12px;font-weight:850;color:#68756d}.pv-summary strong{display:block;margin-top:6px;font-size:24px}.pv-grid{display:grid;grid-template-columns:minmax(290px,.72fr) minmax(460px,1.28fr);gap:16px}.pv-form{display:grid;gap:10px;padding:16px}.pv-form label{display:grid;gap:5px;font-size:12px;font-weight:850}.pv-form input,.pv-form select,.pv-form textarea{width:100%;min-height:42px;border:1px solid #d8e1da;border-radius:11px;padding:8px 10px;box-sizing:border-box}.pv-search{display:grid;grid-template-columns:1fr auto;gap:8px;padding:14px}.pv-person-list{display:grid;gap:8px;padding:0 14px 14px}.pv-person{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px;border:1px solid #e0e7e2;border-radius:12px;text-decoration:none;color:inherit}.pv-person:hover{background:#f4faf6}#person-detail{scroll-margin-top:10px}.pv-person.is-selected{border-color:#a8c9b2;background:#f7fbf8}.pv-inline-detail{margin:2px 0 8px;border-color:#cfe0d4;box-shadow:none}.pv-person strong,.pv-person span{display:block}.pv-person small{color:#6a766e}.pv-person-meta{display:grid;gap:4px}.pv-overdue-note{color:#a33f35!important;font-weight:900}.pv-debt{color:#a33f35}.pv-paid{color:#176536}.pv-cancelled{opacity:.55;background:#faf8f4}.pv-open-debts{display:grid;gap:10px;padding:0 16px 16px}.pv-open-note{margin:0;padding:10px 12px;border:1px solid #ead7b0;border-radius:11px;background:#fffaf0;color:#765b2e;font-size:11px;line-height:1.45}.pv-receipt-card{display:grid;gap:10px;padding:13px;border:1px solid #dfe7e1;border-radius:14px;background:#fbfdfb}.pv-receipt-card.is-overdue{border-color:#e4b3ad;background:#fff8f7}.pv-receipt-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.pv-receipt-head>div{display:grid;gap:3px}.pv-receipt-head strong{font-size:14px}.pv-receipt-head small{color:#718078;font-size:10px}.pv-status{display:inline-flex;align-items:center;padding:5px 8px;border-radius:999px;background:#edf5ef;color:#24623b;font-size:9px;font-weight:900;white-space:nowrap}.pv-status.is-overdue{background:#fde5e2;color:#9a3028}.pv-receipt-items{display:grid;gap:6px}.pv-receipt-item{display:grid;grid-template-columns:1fr auto;gap:10px;padding:7px 9px;border-radius:9px;background:#f3f7f4;font-size:10px}.pv-receipt-item span{min-width:0}.pv-receipt-item small{display:block;color:#78837c;margin-top:2px}.pv-receipt-totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}.pv-receipt-totals span{display:grid;gap:3px;padding:8px;border-radius:9px;background:#f5f3ee;font-size:9px;color:#6d665c}.pv-receipt-totals strong{font-size:11px;color:#26362c}.pv-receipt-actions{display:flex;justify-content:flex-end}.pv-receipt-actions .btn{min-height:34px;padding:7px 11px}.pv-daily{display:grid;gap:12px;margin-top:16px}.pv-daily-head{display:flex;justify-content:space-between;align-items:flex-end;gap:12px}.pv-daily-head h3{margin:0}.pv-daily-head p{margin:4px 0 0;color:#6a766e}.pv-day{border:1px solid #dce5df;border-radius:14px;background:#fff;overflow:hidden}.pv-day-head{display:grid;grid-template-columns:1fr auto auto auto;gap:10px;align-items:center;padding:12px 14px;background:#f5f9f6}.pv-day-head strong{font-size:14px}.pv-day-head span{font-size:11px;font-weight:850}.pv-day-net{color:#704c26}.pv-day-items{display:grid}.pv-day-item{display:grid;grid-template-columns:minmax(150px,1fr) 120px minmax(180px,1.4fr) 110px;gap:10px;align-items:center;padding:10px 14px;border-top:1px solid #edf1ee}.pv-day-item small{display:block;color:#78837c;margin-top:2px}.pv-day-item .right{text-align:right;font-weight:900}.pv-type-debt{color:#a33f35}.pv-type-payment{color:#176536}@media(max-width:760px){body.store-sales-user .main>.pv-grid,.pv-grid,.pv-summary{grid-template-columns:1fr}.pv-head{align-items:flex-start;flex-direction:column}.pv-search{grid-template-columns:1fr}.pv-search .btn{width:100%}.pv-receipt-head{display:grid}.pv-receipt-totals{grid-template-columns:1fr 1fr}.pv-receipt-actions .btn{width:100%}.pv-day-head{grid-template-columns:1fr 1fr}.pv-day-item{grid-template-columns:1fr auto}.pv-day-item .pv-day-desc{grid-column:1/-1}.pv-day-item .right{grid-column:2;grid-row:1}.pv-daily-head{align-items:flex-start;flex-direction:column}}
 </style>
-<section class="pv-head"><div><h2>Personel Veresiye</h2><p>Fabrika çalışanlarının mağazadan veresiye alışverişlerini ve ödemelerini kişi bazında takip et.</p></div><a class="btn btn-secondary" href="magaza.php">Mağazaya dön</a></section>
+<style>
+.pv-returns{display:grid;gap:10px;padding:0 16px 16px}.pv-returns h4{margin:0;color:#173f29}.pv-return-row{display:grid;gap:9px;padding:12px;border:1px solid #d9e5dc;border-radius:12px;background:#f8fcf9}.pv-return-row>div{display:grid;gap:3px}.pv-return-row small{color:#66736b}.pv-return-row form{display:grid;grid-template-columns:110px minmax(160px,1fr) auto;gap:8px;align-items:end}.pv-return-row label{display:grid;gap:4px;font-size:11px;font-weight:800}.pv-return-row input{width:100%;min-height:36px;border:1px solid #d8e1da;border-radius:9px;padding:6px 8px}.pv-return-row button{min-height:36px}.pv-return-row button:disabled{opacity:.55;cursor:not-allowed}@media(max-width:760px){.pv-return-row form{grid-template-columns:1fr}.pv-return-row button{width:100%}}
+.pv-receipt-totals{grid-template-columns:repeat(5,minmax(0,1fr))}.pv-day-head{grid-template-columns:1fr repeat(4,auto)}@media(max-width:760px){.pv-receipt-totals{grid-template-columns:1fr 1fr}.pv-day-head{grid-template-columns:1fr 1fr}}
+</style>
+<section class="pv-head"><div><h2>Personel Veresiye</h2><p>Fabrika çalışanlarının veresiye alışverişlerini, ürün iadelerini ve ödemelerini kişi bazında takip et.</p></div><a class="btn btn-secondary" href="magaza.php">Mağazaya dön</a></section>
 <section class="pv-summary">
   <article><span>Kayıtlı personel</span><strong><?php echo e((int)$totals['people']); ?></strong></article>
   <article><span>Toplam açık veresiye</span><strong class="<?php echo (float)$totals['balance']>0?'pv-debt':'pv-paid'; ?>"><?php echo e(money((float)$totals['balance'])); ?></strong></article>
@@ -583,7 +625,23 @@ body.store-sales-user .main>.alert{display:block!important}
     <?php if(!$selected): ?>
       <div class="card-head"><h3>Veresiye hareketleri</h3></div><p class="empty">İsim aramasından bir personel seç veya yeni personel ekle.</p>
     <?php else: ?>
-      <div class="card-head"><div><h3><?php echo e($selected['full_name']); ?></h3><span>Kişi bazında veresiye, fiş ve ödeme geçmişi</span></div><div><strong class="<?php echo (float)$selected['balance']>0?'pv-debt':'pv-paid'; ?>"><?php echo e(money((float)$selected['balance'])); ?> kalan</strong><?php if($selectedOverdue>0.004): ?><small class="pv-overdue-note">Gecikmiş: <?php echo e(money($selectedOverdue)); ?></small><?php endif; ?><?php if((float)$selected['balance'] < -0.004): ?><small class="pv-overdue-note">Fazla tahsilat <?php echo e(money(abs((float)$selected['balance']))); ?> · Yeni tahsilat kapalı</small><?php endif; ?></div></div>
+      <div class="card-head"><div><h3><?php echo e($selected['full_name']); ?></h3><span>Kişi bazında veresiye, fiş, iade ve ödeme geçmişi</span></div><div><strong class="<?php echo (float)$selected['balance']>0?'pv-debt':'pv-paid'; ?>"><?php echo e(money((float)$selected['balance'])); ?> kalan</strong><?php if($selectedOverdue>0.004): ?><small class="pv-overdue-note">Gecikmiş: <?php echo e(money($selectedOverdue)); ?></small><?php endif; ?><?php if((float)$selected['balance'] < -0.004): ?><small class="pv-overdue-note">Fazla tahsilat <?php echo e(money(abs((float)$selected['balance']))); ?> · Yeni tahsilat kapalı</small><?php endif; ?></div></div>
+      <div class="pv-returns">
+        <h4>Ürün iadesi</h4>
+        <p class="pv-open-note">Yalnız bu personelin veresiye fişinde aldığı ürünler iade edilir. İade tutarı açık borcu aşamaz; nakit veya karttan para çıkışı oluşmaz.</p>
+        <?php if(!$selectedReturnItems): ?><p class="empty">İadeye uygun fiş ürünü bulunmuyor.</p><?php endif; ?>
+        <?php foreach($selectedReturnItems as $returnItem): ?>
+          <article class="pv-return-row">
+            <div><strong><?php echo e($returnItem['product_name']); ?></strong><small><?php echo e($returnItem['receipt_no']); ?> · <?php echo e(tr_date($returnItem['sale_date'])); ?> · Alınan: <?php echo e((string)(float)$returnItem['quantity']); ?> · Önce iade: <?php echo e((string)(float)$returnItem['returned_quantity']); ?> · Kalan: <?php echo e((string)(float)$returnItem['available_quantity']); ?></small><small>Fişteki indirim sonrası ürün tutarı: <?php echo e(money((float)$returnItem['net_line_cents']/100)); ?> TL</small></div>
+            <form method="post" onsubmit="return confirm('Bu ürün iade edilip bedeli personelin veresiye borcundan düşülsün mü?');">
+              <?php echo csrf_field(); ?><input type="hidden" name="action" value="return_item"><input type="hidden" name="person_id" value="<?php echo e($selectedId); ?>"><input type="hidden" name="sale_item_id" value="<?php echo e((int)$returnItem['sale_item_id']); ?>"><input type="hidden" name="source_token" value="<?php echo e(pv_entry_token()); ?>">
+              <label>İade adedi<input type="number" name="quantity" min="0.001" max="<?php echo e((string)(float)$returnItem['available_quantity']); ?>" step="0.001" value="<?php echo e((string)min(1,(float)$returnItem['available_quantity'])); ?>" required></label>
+              <label>İade açıklaması<input name="reason" maxlength="300" placeholder="Ürün iadesi"></label>
+              <button class="btn btn-secondary" type="submit" <?php echo (float)$selected['balance']<=0.004?'disabled':''; ?>>İade et</button>
+            </form>
+          </article>
+        <?php endforeach; ?>
+      </div>
       <div class="pv-open-debts">
         <p class="pv-open-note">Veresiye fişinin gecikme tarihi, alışveriş tarihini takip eden ayın 6'sıdır. Tahsilatlar en eski açık fişten başlayarak düşülür.</p>
         <?php if(!$selectedOpenDebts): ?><p class="empty">Bu personelin açık veresiye fişi bulunmuyor.</p><?php endif; ?>
@@ -608,6 +666,7 @@ body.store-sales-user .main>.alert{display:block!important}
             </div>
             <div class="pv-receipt-totals">
               <span>Fiş toplamı<strong><?php echo e(money((float)$debt['amount'])); ?></strong></span>
+              <span>İade<strong><?php echo e(money((float)$debt['returned'])); ?></strong></span>
               <span>Bu fişe düşen ödeme<strong><?php echo e(money((float)$debt['paid'])); ?></strong></span>
               <span>Kalan<strong class="<?php echo !empty($debt['is_overdue'])?'pv-debt':''; ?>"><?php echo e(money((float)$debt['remaining'])); ?></strong></span>
               <span>Durum<strong><?php echo !empty($debt['is_overdue'])?'Gecikmiş':'Açık'; ?></strong></span>
@@ -622,9 +681,9 @@ body.store-sales-user .main>.alert{display:block!important}
         <div class="two-col"><label>Tarih<input type="date" name="entry_date" value="<?php echo e(date('Y-m-d')); ?>" required></label><label>Açıklama<input name="description" placeholder="Ödeme açıklaması"></label></div>
         <button class="btn btn-primary" type="submit" data-pv-submit <?php echo (float)$selected['balance']<=0.004?'disabled':''; ?>><?php echo (float)$selected['balance']<=0.004?'Açık borç yok':'Tahsilatı kaydet'; ?></button>
       </form>
-      <div class="table-wrap"><table><thead><tr><th>Tarih</th><th>İşlem</th><th>Açıklama</th><th class="right">Borç</th><th class="right">Ödeme</th><th></th></tr></thead><tbody>
+      <div class="table-wrap"><table><thead><tr><th>Tarih</th><th>İşlem</th><th>Açıklama</th><th class="right">Borç</th><th class="right">Ödeme / İade</th><th></th></tr></thead><tbody>
         <?php if(!$entries): ?><tr><td colspan="6" class="empty">Bu personelin henüz hareketi yok.</td></tr><?php endif; ?>
-        <?php foreach($entries as $entry): $cancelled=(int)$entry['is_cancelled']===1; $linkedPosSaleId=(int)($posSaleEntryMap[(int)$entry['id']]??0); ?><tr class="<?php echo $cancelled?'pv-cancelled':''; ?>"><td><?php echo e(tr_date($entry['entry_date'])); ?></td><td><?php echo $cancelled?badge('İptal','neutral'):badge($entry['entry_type']==='debt'?'Veresiye':'Tahsilat',$entry['entry_type']==='debt'?'warning':'success'); ?></td><td><?php echo e($entry['description'] ?: '-'); ?><small><?php echo e($entry['user_name'] ?: '-'); ?></small></td><td class="right"><?php echo !$cancelled&&$entry['entry_type']==='debt'?e(money((float)$entry['amount'])):'-'; ?></td><td class="right"><?php echo !$cancelled&&$entry['entry_type']==='payment'?e(money((float)$entry['amount'])):'-'; ?></td><td><?php if(!$cancelled&&$linkedPosSaleId>0): ?><?php echo badge('Satışa bağlı','neutral'); ?><?php elseif(!$cancelled&&can_manage_store_sales()): ?><form method="post" onsubmit="return confirm('Bu hareket iptal edilsin mi? Kayıt silinmez.');"><?php echo csrf_field(); ?><input type="hidden" name="action" value="cancel_entry"><input type="hidden" name="id" value="<?php echo e($entry['id']); ?>"><button>İptal</button></form><?php endif; ?></td></tr><?php endforeach; ?>
+        <?php foreach($entries as $entry): $cancelled=(int)$entry['is_cancelled']===1; $linkedPosSaleId=(int)($posSaleEntryMap[(int)$entry['id']]??0); ?><tr class="<?php echo $cancelled?'pv-cancelled':''; ?>"><td><?php echo e(tr_date($entry['entry_date'])); ?></td><td><?php echo $cancelled?badge('İptal','neutral'):badge($entry['entry_type']==='debt'?'Veresiye':($entry['entry_type']==='return'?'Ürün iadesi':'Tahsilat'),$entry['entry_type']==='debt'?'warning':'success'); ?></td><td><?php echo e($entry['description'] ?: '-'); ?><small><?php echo e($entry['user_name'] ?: '-'); ?></small></td><td class="right"><?php echo !$cancelled&&$entry['entry_type']==='debt'?e(money((float)$entry['amount'])):'-'; ?></td><td class="right"><?php echo !$cancelled&&in_array($entry['entry_type'],['payment','return'],true)?e(money((float)$entry['amount'])):'-'; ?></td><td><?php if(!$cancelled&&$linkedPosSaleId>0): ?><?php echo badge('Satışa bağlı','neutral'); ?><?php elseif(!$cancelled&&$entry['entry_type']==='return'): ?><?php echo badge('İadeye bağlı','neutral'); ?><?php elseif(!$cancelled&&can_manage_store_sales()): ?><form method="post" onsubmit="return confirm('Bu hareket iptal edilsin mi? Kayıt silinmez.');"><?php echo csrf_field(); ?><input type="hidden" name="action" value="cancel_entry"><input type="hidden" name="id" value="<?php echo e($entry['id']); ?>"><button>İptal</button></form><?php endif; ?></td></tr><?php endforeach; ?>
       </tbody></table></div>
     <?php endif; ?>
   </article>
@@ -632,23 +691,24 @@ body.store-sales-user .main>.alert{display:block!important}
 
 <section class="panel-card pv-daily">
   <div class="pv-daily-head">
-    <div><h3>Günlük Personel Veresiye Hareketleri</h3><p><?php echo $selected ? e($selected['full_name']) . ' için günlük veresiye alışveriş ve tahsilat hareketleri.' : 'Tüm personelin günlük veresiye alışveriş ve tahsilat hareketleri.'; ?></p></div>
+    <div><h3>Günlük Personel Veresiye Hareketleri</h3><p><?php echo $selected ? e($selected['full_name']) . ' için günlük alışveriş, ürün iadesi ve tahsilat hareketleri.' : 'Tüm personelin günlük alışveriş, ürün iadesi ve tahsilat hareketleri.'; ?></p></div>
     <?php if($selected): ?><a class="btn btn-secondary" href="magaza-veresiye.php">Tüm personeli göster</a><?php endif; ?>
   </div>
   <?php if(!$dailyGroups): ?><p class="empty">Gösterilecek günlük hareket yok.</p><?php endif; ?>
-  <?php foreach($dailyGroups as $day=>$group): $net=(float)$group['debt']-(float)$group['payment']; ?>
+  <?php foreach($dailyGroups as $day=>$group): $net=(float)$group['debt']-(float)$group['payment']-(float)$group['return']; ?>
     <article class="pv-day">
       <div class="pv-day-head">
         <strong><?php echo e(tr_date($day)); ?></strong>
         <span class="pv-debt">Veresiye: <?php echo e(money((float)$group['debt'])); ?></span>
         <span class="pv-paid">Tahsilat: <?php echo e(money((float)$group['payment'])); ?></span>
+        <span class="pv-paid">İade: <?php echo e(money((float)$group['return'])); ?></span>
         <span class="pv-day-net">Net: <?php echo e(money($net)); ?></span>
       </div>
       <div class="pv-day-items">
         <?php foreach($group['items'] as $item): ?>
           <div class="pv-day-item">
             <div><strong><?php echo e($item['full_name']); ?></strong><small><?php echo e($item['user_name'] ?: '-'); ?></small></div>
-            <div class="<?php echo $item['entry_type']==='debt'?'pv-type-debt':'pv-type-payment'; ?>"><strong><?php echo $item['entry_type']==='debt'?'Veresiye alışveriş':'Tahsilat'; ?></strong><?php if($item['entry_type']==='payment'): ?><small><?php echo ($item['payment_method'] ?? '')==='cash'?'Nakit':'Kart / POS'; ?></small><?php endif; ?></div>
+            <div class="<?php echo $item['entry_type']==='debt'?'pv-type-debt':'pv-type-payment'; ?>"><strong><?php echo $item['entry_type']==='debt'?'Veresiye alışveriş':($item['entry_type']==='return'?'Ürün iadesi':'Tahsilat'); ?></strong><?php if($item['entry_type']==='payment'): ?><small><?php echo ($item['payment_method'] ?? '')==='cash'?'Nakit':'Kart / POS'; ?></small><?php endif; ?></div>
             <div class="pv-day-desc"><?php echo e($item['description'] ?: '-'); ?></div>
             <div class="right <?php echo $item['entry_type']==='debt'?'pv-type-debt':'pv-type-payment'; ?>"><?php echo e(money((float)$item['amount'])); ?></div>
           </div>
