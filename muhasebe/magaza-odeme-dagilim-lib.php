@@ -75,7 +75,7 @@ function magaza_odeme_dagilim_tablosunu_hazirla(): void
     if (setting_get('migration_store_manual_credit_split_v1', '0') !== '1') {
         $creditEntriesTable = (bool)db()->query("SELECT name FROM sqlite_master WHERE type='table' AND name='store_credit_entries' LIMIT 1")->fetchColumn();
         $rows = db()->query("SELECT id, sale_date, credit_amount FROM store_daily_payment_breakdown ORDER BY id ASC")->fetchAll() ?: [];
-        $personStmt = $creditEntriesTable ? db()->prepare("SELECT COALESCE(SUM(amount),0) FROM store_credit_entries WHERE entry_date=? AND entry_type='debt' AND COALESCE(is_cancelled,0)=0") : null;
+        $personStmt = $creditEntriesTable ? db()->prepare("SELECT COALESCE(SUM(CASE WHEN entry_type='debt' THEN amount WHEN entry_type='return' THEN -amount ELSE 0 END),0) FROM store_credit_entries WHERE entry_date=? AND COALESCE(is_cancelled,0)=0") : null;
         $updateStmt = db()->prepare("UPDATE store_daily_payment_breakdown SET manual_credit_amount=? WHERE id=?");
         foreach ($rows as $row) {
             $personnel = 0.0;
@@ -106,7 +106,7 @@ function magaza_odeme_dagilim_personel_veresiye_toplami(string $saleDate): float
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $saleDate)) return 0.0;
     $exists = (bool)db()->query("SELECT name FROM sqlite_master WHERE type='table' AND name='store_credit_entries' LIMIT 1")->fetchColumn();
     if (!$exists) return 0.0;
-    $stmt = db()->prepare("SELECT COALESCE(SUM(amount),0) FROM store_credit_entries WHERE entry_date=? AND entry_type='debt' AND COALESCE(is_cancelled,0)=0");
+    $stmt = db()->prepare("SELECT COALESCE(SUM(CASE WHEN entry_type='debt' THEN amount WHEN entry_type='return' THEN -amount ELSE 0 END),0) FROM store_credit_entries WHERE entry_date=? AND COALESCE(is_cancelled,0)=0");
     $stmt->execute([$saleDate]);
     return round((float)($stmt->fetchColumn() ?: 0), 2);
 }

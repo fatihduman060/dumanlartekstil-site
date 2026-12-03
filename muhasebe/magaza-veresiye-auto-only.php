@@ -20,7 +20,7 @@ function magaza_veresiye_auto_only_totals(string $saleDate): array
     if (!$exists) return $result;
 
     $stmt = db()->prepare("SELECT
-        COALESCE(SUM(CASE WHEN entry_type='debt' THEN amount ELSE 0 END),0) AS debt_total,
+        COALESCE(SUM(CASE WHEN entry_type='debt' THEN amount WHEN entry_type='return' THEN -amount ELSE 0 END),0) AS debt_total,
         COALESCE(SUM(CASE WHEN entry_type='payment' AND payment_method='cash' THEN amount ELSE 0 END),0) AS cash_collection,
         COALESCE(SUM(CASE WHEN entry_type='payment' AND payment_method='card' THEN amount ELSE 0 END),0) AS card_collection
         FROM store_credit_entries
