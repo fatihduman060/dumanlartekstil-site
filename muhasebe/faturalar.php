@@ -538,8 +538,13 @@ $q = trim((string)($_GET['q'] ?? ''));
 $directionFilter = trim((string)($_GET['direction'] ?? 'giden'));
 if (!isset(fatura_yonleri()[$directionFilter])) $directionFilter = 'giden';
 $includeCancelled = isset($_GET['include_cancelled']);
-$where = ['i.invoice_date BETWEEN ? AND ?'];
-$params = [$periodStart, $periodEnd];
+$listScope = (string)($_GET['list_scope'] ?? 'all') === 'month' ? 'month' : 'all';
+$where = [];
+$params = [];
+if ($listScope === 'month') {
+    $where[] = 'i.invoice_date BETWEEN ? AND ?';
+    array_push($params, $periodStart, $periodEnd);
+}
 if (!$includeCancelled) $where[] = 'COALESCE(i.is_cancelled,0)=0';
 if ($directionFilter !== '' && isset(fatura_yonleri()[$directionFilter])) {
     $where[] = 'i.direction=?';
@@ -549,25 +554,35 @@ if ($q !== '') {
     $where[] = '(i.invoice_no LIKE ? OR i.description LIKE ? OR i.document_name LIKE ? OR i.issuer_name LIKE ? OR c.name LIKE ?)';
     array_push($params, "%$q%", "%$q%", "%$q%", "%$q%", "%$q%");
 }
-$sql = "SELECT i.*, c.name AS cari_name, m.is_cancelled AS movement_cancelled,
-        COALESCE(t.category,'') AS expense_category, COALESCE(t.source,'') AS expense_category_source
-    FROM invoices i
+$fromWhere = "FROM invoices i
     LEFT JOIN cariler c ON c.id=i.cari_id
     LEFT JOIN movements m ON m.id=i.cari_movement_id
     LEFT JOIN invoice_expense_types t ON t.invoice_id=i.id
-    WHERE " . implode(' AND ', $where) . "
+    WHERE " . implode(' AND ', $where);
+$countStmt = db()->prepare('SELECT COUNT(*) '.$fromWhere);
+$countStmt->execute($params);
+$totalRows = (int)$countStmt->fetchColumn();
+$perPage = 100;
+$totalPages = max(1, (int)ceil($totalRows / $perPage));
+$page = min($totalPages, max(1, (int)($_GET['page'] ?? 1)));
+$offset = ($page - 1) * $perPage;
+$sql = "SELECT i.*, c.name AS cari_name, m.is_cancelled AS movement_cancelled,
+        COALESCE(t.category,'') AS expense_category, COALESCE(t.source,'') AS expense_category_source
+    " . $fromWhere . "
     ORDER BY i.invoice_date DESC, i.id DESC
-    LIMIT 500";
+    LIMIT $perPage OFFSET $offset";
 $stmt = db()->prepare($sql);
 $stmt->execute($params);
 $rows = $stmt->fetchAll();
 $invoiceTypeLabels = fatura_tur_etiketleri();
-$directionUrl = function (string $target) use ($period, $q, $includeCancelled): string {
-    $query = ['period'=>$period, 'direction'=>$target];
+$listUrl = function (array $overrides = []) use ($period, $q, $directionFilter, $includeCancelled, $listScope): string {
+    $query = ['period'=>$period, 'direction'=>$directionFilter, 'list_scope'=>$listScope];
     if ($q !== '') $query['q'] = $q;
     if ($includeCancelled) $query['include_cancelled'] = '1';
+    $query = array_merge($query, $overrides);
     return 'faturalar.php?' . http_build_query($query);
 };
+$directionUrl = static fn(string $target): string => $listUrl(['direction'=>$target]);
 $listOnly = empty($edit);
 
 page_header('Faturalar', 'faturalar');
@@ -586,6 +601,7 @@ page_header('Faturalar', 'faturalar');
 .fatura-alt-kontroller{display:grid;gap:12px;margin-top:18px;padding:16px}.fatura-alt-kontrol-body{display:grid;gap:12px}
 .fatura-yon-cell{display:grid;gap:4px;justify-items:start}.fatura-yon-cell button{border:0;background:transparent;padding:0;color:#7b6745;font-size:9px;font-weight:850;text-decoration:underline;cursor:pointer}.fatura-cari-sec-btn{border:1px dashed #c9a96e;background:#fff9ee;color:#51452f;border-radius:11px;padding:8px 10px;display:grid;gap:2px;text-align:left;cursor:pointer;min-width:120px}
 .fatura-next-number-card strong{font-size:18px!important;letter-spacing:0!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fatura-pages{display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:14px}.fatura-pages a{padding:8px 12px;border:1px solid #d9cfbf;border-radius:10px;text-decoration:none;color:#16482e;font-weight:800}.fatura-pages span{font-size:12px;color:#776f64}
 .fatura-alt-kontroller .masraf-fisi-form>.btn{grid-column:1/-1;width:100%;min-width:0;min-height:46px;white-space:normal!important;line-height:1.25}
 @media(max-width:980px){.kdv-devir-panel{grid-template-columns:1fr}.kdv-devir-form{grid-template-columns:1fr 1fr}}
 @media(max-width:720px){.fatura-direction-tabs{display:grid}.fatura-list-only table{min-width:980px}}
@@ -599,6 +615,7 @@ page_header('Faturalar', 'faturalar');
   <form class="filterbar fatura-period-filter" method="get">
     <input type="month" name="period" value="<?php echo e($period); ?>" aria-label="Fatura ayı">
     <input type="hidden" name="direction" value="<?php echo e($directionFilter); ?>">
+    <input type="hidden" name="list_scope" value="month">
     <button class="btn btn-secondary" type="submit">Dönemi göster</button>
     <a class="btn btn-primary" href="fatura-toplu-yukle.php" data-toplu-fatura-link>Toplu PDF yükle</a>
   </form>
@@ -719,14 +736,15 @@ page_header('Faturalar', 'faturalar');
   </article>
 
   <article class="panel-card">
-    <div class="card-head"><h3>Fatura listesi</h3><span><?php echo e(count($rows)); ?> kayıt</span><?php if ($listOnly && can_write()): ?><button type="button" class="btn btn-primary fatura-entry-open" data-fatura-entry-open>+ Fatura Girişi</button><?php endif; ?></div>
+    <div class="card-head"><h3>Fatura listesi</h3><span><?php echo e($totalRows); ?> kayıt · <?php echo $listScope === 'all' ? 'Tüm dönemler' : e(date('m.Y', strtotime($periodStart))); ?></span><?php if ($listOnly && can_write()): ?><button type="button" class="btn btn-primary fatura-entry-open" data-fatura-entry-open>+ Fatura Girişi</button><?php endif; ?></div>
     <nav class="fatura-direction-tabs" data-fatura-direction-tabs aria-label="Fatura yönü">
-      <a href="<?php echo e($directionUrl('giden')); ?>" class="<?php echo $directionFilter === 'giden' ? 'active' : ''; ?>"><strong>Giden Fatura</strong><small>Bizim kestiğimiz faturalar · <?php echo e((string)$summary['outgoing_count']); ?> kayıt</small></a>
-      <a href="<?php echo e($directionUrl('gelen')); ?>" class="<?php echo $directionFilter === 'gelen' ? 'active' : ''; ?>"><strong>Gelen Fatura</strong><small>Bize kesilen faturalar · <?php echo e((string)$summary['incoming_count']); ?> kayıt</small></a>
+      <a href="<?php echo e($directionUrl('giden')); ?>" class="<?php echo $directionFilter === 'giden' ? 'active' : ''; ?>"><strong>Giden Fatura</strong><small>Bizim kestiğimiz faturalar<?php echo $listScope === 'all' ? ' · tüm dönemler' : ' · bu ay '.e((string)$summary['outgoing_count']).' kayıt'; ?></small></a>
+      <a href="<?php echo e($directionUrl('gelen')); ?>" class="<?php echo $directionFilter === 'gelen' ? 'active' : ''; ?>"><strong>Gelen Fatura</strong><small>Bize kesilen faturalar<?php echo $listScope === 'all' ? ' · tüm dönemler' : ' · bu ay '.e((string)$summary['incoming_count']).' kayıt'; ?></small></a>
     </nav>
     <form class="filterbar multi" method="get">
       <input type="hidden" name="period" value="<?php echo e($period); ?>">
       <input name="q" placeholder="Fatura no, gönderen, cari veya açıklama ara" value="<?php echo e($q); ?>">
+      <select name="list_scope" aria-label="Fatura liste dönemi"><option value="all" <?php echo $listScope === 'all' ? 'selected' : ''; ?>>Tüm dönemler</option><option value="month" <?php echo $listScope === 'month' ? 'selected' : ''; ?>>Seçili ay</option></select>
       <select name="direction">
         <?php foreach(fatura_yonleri() as $key=>$meta): ?><option value="<?php echo e($key); ?>" <?php echo $directionFilter===$key?'selected':''; ?>><?php echo e($meta['label']); ?></option><?php endforeach; ?>
       </select>
@@ -745,7 +763,7 @@ page_header('Faturalar', 'faturalar');
       <table>
         <thead><tr><th>Tarih / No</th><th>Yön</th><th>Cari</th><th data-fatura-tur-head>Fatura türü</th><th>Matrah / KDV</th><th class="right">Toplam</th><th>Dosya</th><th>Cari durumu</th><th></th></tr></thead>
         <tbody>
-          <?php if(!$rows): ?><tr><td colspan="9" class="empty">Bu dönemde <?php echo $directionFilter === 'gelen' ? 'gelen' : 'giden'; ?> fatura bulunamadı.</td></tr><?php endif; ?>
+          <?php if(!$rows): ?><tr><td colspan="9" class="empty"><?php echo $listScope === 'all' ? 'Arama ölçütlerine uygun' : 'Bu dönemde'; ?> <?php echo $directionFilter === 'gelen' ? 'gelen' : 'giden'; ?> fatura bulunamadı.</td></tr><?php endif; ?>
           <?php foreach($rows as $r): $cancelled=(int)($r['is_cancelled'] ?? 0)===1; $rejected=$cancelled && !empty($r['rejected_at']); $meta=fatura_yonleri()[$r['direction']] ?? fatura_yonleri()['gelen']; ?>
           <tr class="<?php echo $cancelled?'row-cancelled':''; ?>">
             <td><strong><?php echo e(tr_date($r['invoice_date'])); ?></strong><small><?php echo e($r['invoice_no'] ?: 'Fatura #' . $r['id']); ?><?php echo $r['due_date'] ? ' · Vade: ' . e(tr_date($r['due_date'])) : ''; ?></small><?php satis_bag_display('invoice',(int)$r['id']); ?></td>
@@ -775,7 +793,7 @@ page_header('Faturalar', 'faturalar');
             </td>
             <td class="row-actions">
               <?php if(!$cancelled && can_write()): ?>
-                <a href="faturalar.php?period=<?php echo e($period); ?>&direction=<?php echo e($directionFilter); ?>&edit=<?php echo e($r['id']); ?>">Düzenle</a>
+                <a href="<?php echo e($listUrl(['page'=>$page,'edit'=>(int)$r['id']])); ?>">Düzenle</a>
                 <?php if (!fatura_muhtelif_cari_mi($r['cari_name'] ?? '')): ?><form method="post">
                   <?php echo csrf_field(); ?><input type="hidden" name="action" value="post_cari"><input type="hidden" name="id" value="<?php echo e($r['id']); ?>">
                   <button><?php echo !empty($r['cari_movement_id']) && (int)($r['movement_cancelled'] ?? 0)===0 ? (satis_bag_get('invoice',(int)$r['id']) ? 'Cari bağlantısını kontrol et' : 'Cariyi güncelle') : 'Cariye işle'; ?></button>
@@ -795,6 +813,11 @@ page_header('Faturalar', 'faturalar');
         </tbody>
       </table>
     </div>
+    <?php if ($totalPages > 1): ?><nav class="fatura-pages" aria-label="Fatura sayfaları">
+      <?php if ($page > 1): ?><a href="<?php echo e($listUrl(['page'=>$page-1])); ?>">← Önceki</a><?php endif; ?>
+      <span><?php echo e(($page-1)*$perPage+1); ?>–<?php echo e(min($page*$perPage,$totalRows)); ?> / <?php echo e($totalRows); ?> · Sayfa <?php echo e($page); ?>/<?php echo e($totalPages); ?></span>
+      <?php if ($page < $totalPages): ?><a href="<?php echo e($listUrl(['page'=>$page+1])); ?>">Sonraki →</a><?php endif; ?>
+    </nav><?php endif; ?>
   </article>
 </section>
 <section class="panel-card fatura-alt-kontroller" data-fatura-alt-kontroller>
