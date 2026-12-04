@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/teklif-db.php';
 require_once __DIR__ . '/satis-belge-bag-lib.php';
+require_once __DIR__ . '/depo-cikis-magaza-fatura-lib.php';
 
 function depo_cikis_table_has_column(PDO $pdo, string $table, string $column): bool
 {
@@ -28,6 +29,7 @@ function depo_cikis_db_ensure(): void
         preparation_status TEXT NOT NULL DEFAULT 'ready', prepared_at TEXT, prepared_by INTEGER,
         processed INTEGER NOT NULL DEFAULT 0, processed_at TEXT, processed_by INTEGER,
         posted_to_cari INTEGER NOT NULL DEFAULT 0, cari_movement_id INTEGER,
+        stores_invoiced INTEGER NOT NULL DEFAULT 0, stores_invoiced_at TEXT, stores_invoiced_by INTEGER,
         source_offer_id INTEGER,
         created_by INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         FOREIGN KEY(cari_id) REFERENCES cariler(id) ON DELETE SET NULL,
@@ -41,6 +43,9 @@ function depo_cikis_db_ensure(): void
     try { ensure_column($pdo, 'warehouse_dispatches', 'cancelled_at', 'TEXT'); } catch (Throwable $e) {}
     try { ensure_column($pdo, 'warehouse_dispatches', 'cancelled_by', 'INTEGER'); } catch (Throwable $e) {}
     try { ensure_column($pdo, 'warehouse_dispatches', 'cancel_reason', 'TEXT'); } catch (Throwable $e) {}
+    try { ensure_column($pdo, 'warehouse_dispatches', 'stores_invoiced', 'INTEGER NOT NULL DEFAULT 0'); } catch (Throwable $e) {}
+    try { ensure_column($pdo, 'warehouse_dispatches', 'stores_invoiced_at', 'TEXT'); } catch (Throwable $e) {}
+    try { ensure_column($pdo, 'warehouse_dispatches', 'stores_invoiced_by', 'INTEGER'); } catch (Throwable $e) {}
     foreach ([
         'subtotal' => 'REAL NOT NULL DEFAULT 0',
         'discount_enabled' => 'INTEGER NOT NULL DEFAULT 0',
@@ -495,6 +500,7 @@ function depo_cikis_post_to_cari(int $id): int
     if(!can_process_warehouse_dispatch()) throw new RuntimeException('Bu işlem için yetkiniz yok.');
     $row=depo_cikis_load($id); if(!$row)throw new RuntimeException('Fiş bulunamadı.');
     if((int)($row['is_cancelled']??0)===1)throw new RuntimeException('İptal edilmiş fiş cariye işlenemez.');
+    if((int)($row['stores_invoiced']??0)===1)throw new RuntimeException('Bu fiş mağazalara faturalandı; ayrıca cariye işlenemez.');
     if(depo_cikis_awaiting_preparation($row)) throw new RuntimeException('Önce fişi Hazırlandı olarak işaretleyin.');
     if((int)($row['posted_to_cari']??0)!==1 && (int)($row['processed']??0)!==1) throw new RuntimeException('Önce fişi Çıkış Yapıldı olarak işaretleyin.');
     $cariId=(int)($row['cari_id']??0); if($cariId<=0)throw new RuntimeException('Cariye işlemek için fişte cari seçilmeli.');
@@ -506,6 +512,7 @@ function depo_cikis_post_to_cari(int $id): int
         $row=satis_bag_row('warehouse_dispatches',$id);
         if (satis_toplu_bag_rows($id)) throw new RuntimeException('Bu fiş mağaza faturalarına bağlı. Faturalar zaten cariye işlendiği için fiş ikinci kez cariye işlenemez.');
         if(!empty($row['is_cancelled'])) throw new RuntimeException('İptal edilmiş fiş cariye işlenemez.');
+        if(!empty($row['stores_invoiced'])) throw new RuntimeException('Bu fiş mağazalara faturalandı; ayrıca cariye işlenemez.');
         if(depo_cikis_awaiting_preparation($row)) throw new RuntimeException('Önce fişi Hazırlandı olarak işaretleyin.');
         $cariId=(int)$row['cari_id']; $total=(float)$row['total'];
         if($cariId<=0 || $total<=0) throw new RuntimeException('Cari ve fiş toplamını kontrol edin.');

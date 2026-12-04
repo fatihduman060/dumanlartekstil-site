@@ -10,6 +10,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         if($action==='save'){$id=depo_cikis_save($id);flash('success','Depo çıkış fişi kaydedildi.');redirect('depo-cikis.php?edit='.$id);}
         if($action==='prepared'){depo_cikis_mark_prepared($id);flash('success','Fiş Hazırlandı olarak işaretlendi.');redirect('depo-cikis.php#depo-list');}
         if($action==='processed'){depo_cikis_mark_processed($id);flash('success','Fiş Çıkış Yapıldı olarak işaretlendi.');redirect('depo-cikis.php#depo-list');}
+        if($action==='stores_invoiced'){depo_cikis_mark_stores_invoiced($id);flash('success','Fiş mağazalara faturalandı olarak işaretlendi; cariye yeni hareket eklenmedi.');redirect('depo-cikis.php#depo-list');}
         if($action==='post_cari'){$mid=depo_cikis_post_to_cari($id);flash('success','Fiş cariye işlendi. Hareket #'.$mid);redirect('depo-cikis.php#depo-list');}
     }catch(Throwable $e){flash('error',$e->getMessage());}
     redirect('depo-cikis.php'.($id>0?'?edit='.$id:''));
@@ -84,9 +85,10 @@ page_header('Depo Çıkış','depo_cikis');
     <?php foreach($list as $r): ?>
      <?php
       $posted=satis_bag_active((int)($r['cari_movement_id']??0));
+      $storesInvoiced=(int)($r['stores_invoiced']??0)===1;
       $preparing=depo_cikis_awaiting_preparation($r);
-      $stage=$posted?'posted':($preparing?'preparation':((int)$r['processed']?'completed':'pending'));
-      $statusLabel=$posted?'Cariye işlendi':($preparing?'Hazırlanmayı bekliyor':((int)$r['processed']?'Çıkışı yapıldı':'Bekliyor'));
+      $stage=$posted?'posted':($storesInvoiced?'stores-invoiced':($preparing?'preparation':((int)$r['processed']?'completed':'pending')));
+      $statusLabel=$posted?'Cariye işlendi':($storesInvoiced?'Mağazalara fatura kesildi':($preparing?'Hazırlanmayı bekliyor':((int)$r['processed']?'Çıkışı yapıldı':'Bekliyor')));
      ?>
      <tr data-dispatch-stage="<?php echo e($stage); ?>">
       <td><?php echo e(tr_date($r['dispatch_date'])); ?><br><small>#<?php echo e($r['dispatch_no']); ?></small></td>
@@ -105,7 +107,10 @@ page_header('Depo Çıkış','depo_cikis');
         <form method="post" onsubmit="return confirm('Bu fişin depo çıkışı tamamlandı mı?');"><?php echo csrf_field(); ?><input type="hidden" name="action" value="processed"><input type="hidden" name="id" value="<?php echo e($r['id']); ?>"><button>Çıkış Yapıldı</button></form>
        <?php endif; ?>
        <?php if(can_write() && can_process_warehouse_dispatch() && (int)$r['processed']): ?><a href="depo-cikis-faturalar.php?id=<?php echo e($r['id']); ?>">Faturaları bağla</a><?php endif; ?>
-       <?php if(can_process_warehouse_dispatch() && !isset($multiLinkedMap[(int)$r['id']]) && ((int)$r['processed'] || (int)$r['posted_to_cari'])): ?>
+       <?php if(can_process_warehouse_dispatch() && (int)$r['processed'] && !$posted && !$storesInvoiced && !(int)$r['posted_to_cari']): ?>
+        <form method="post" onsubmit="return confirm('Bu fişin mağaza faturaları kesildi mi? Fiş en alt listeye taşınacak; cariye yeni hareket oluşturulmayacak.');"><?php echo csrf_field(); ?><input type="hidden" name="action" value="stores_invoiced"><input type="hidden" name="id" value="<?php echo e($r['id']); ?>"><button>Mağazalara Fatura Kesildi</button></form>
+       <?php endif; ?>
+       <?php if(can_process_warehouse_dispatch() && !$storesInvoiced && !isset($multiLinkedMap[(int)$r['id']]) && ((int)$r['processed'] || (int)$r['posted_to_cari'])): ?>
         <form method="post" onsubmit="return confirm('Bu fiş cariye işlensin mi?');"><?php echo csrf_field(); ?><input type="hidden" name="action" value="post_cari"><input type="hidden" name="id" value="<?php echo e($r['id']); ?>"><button><?php echo $posted?(satis_bag_get('dispatch',(int)$r['id'])?'Cari bağlantısını kontrol et':'Cariyi Güncelle'):'Cariye İşle'; ?></button></form>
        <?php endif; ?>
       </div></td>

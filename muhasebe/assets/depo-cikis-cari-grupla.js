@@ -28,6 +28,7 @@
     var preparationRows=[];
     var pendingRows=[];
     var completedRows=[];
+    var storesInvoicedRows=[];
     var groups={};
     var order=[];
 
@@ -44,6 +45,11 @@
           order.push(key);
         }
         groups[key].rows.push(row);
+        return;
+      }
+
+      if(stage==='stores-invoiced'||(!stage&&/Mağazalara fatura kesildi/i.test(status))){
+        storesInvoicedRows.push(row);
         return;
       }
 
@@ -104,6 +110,9 @@
       });
     });
 
+    sectionTitle('Mağazalara Fatura Kesilenler',storesInvoicedRows.length,'wd-group-stores-invoiced-title','Henüz mağazalara fatura kesilen fiş yok');
+    storesInvoicedRows.forEach(function(row){tbody.appendChild(row);});
+
     tbody.addEventListener('click',function(event){
       var button=event.target.closest('.wd-cari-group-toggle');
       if(!button) return;
@@ -134,7 +143,7 @@
     var style=document.createElement('style');
     style.id='wdCariGroupStyle';
     style.textContent=''
-      +'.wd-group-section-title td{background:#f7f1e7!important;padding:10px 12px!important;border-bottom:1px solid #e5dccf!important}.wd-group-section-title strong{color:#173f29}.wd-group-section-title small{display:block;margin-top:2px;color:#776f64;font-size:11px}.wd-group-preparation-title td{background:#fff0d5!important}.wd-group-pending-title td{background:#fff6df!important}.wd-group-completed-title td{background:#edf7f0!important}.wd-group-archived-title td{background:#e8f1f8!important}'
+      +'.wd-group-section-title td{background:#f7f1e7!important;padding:10px 12px!important;border-bottom:1px solid #e5dccf!important}.wd-group-section-title strong{color:#173f29}.wd-group-section-title small{display:block;margin-top:2px;color:#776f64;font-size:11px}.wd-group-preparation-title td{background:#fff0d5!important}.wd-group-pending-title td{background:#fff6df!important}.wd-group-completed-title td{background:#edf7f0!important}.wd-group-archived-title td{background:#e8f1f8!important}.wd-group-stores-invoiced-title td{background:#e9f2f1!important}'
       +'.wd-cari-group-head td{padding:0!important;background:#fff!important;border-bottom:1px solid #e5dccf!important}.wd-cari-group-toggle{display:grid;grid-template-columns:auto 1fr auto;gap:9px;align-items:center;width:100%;border:0;background:#fbfaf7;color:#173f29;text-align:left;padding:11px 13px;cursor:pointer}.wd-cari-group-toggle:hover{background:#f4f8f5}.wd-cari-group-toggle strong{font-size:13px}.wd-cari-group-toggle small{color:#776f64;font-size:11px;font-weight:750}.wd-cari-group-arrow{width:18px;color:#216b39;font-size:11px}.wd-cari-group-head[aria-expanded="true"] .wd-cari-group-toggle{background:#edf7f0}.wd-cari-group-row[hidden]{display:none!important}'
       +'@media(max-width:700px){.wd-cari-group-toggle{grid-template-columns:auto 1fr}.wd-cari-group-toggle small{grid-column:2}}';
     document.head.appendChild(style);
