@@ -104,6 +104,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'save') {
         $id = (int)($_POST['id'] ?? 0);
+        $postedCariId = ($_POST['cari_id'] ?? '') !== '' ? (int)$_POST['cari_id'] : null;
+        if (resmi_birim_odemeleri_cari_mi(db(), $postedCariId)) {
+            flash('error', 'Resmî birim ödemeleri çek olarak kaydedilemez; banka gideri girin.');
+            redirect('cekler.php');
+        }
         $direction = $_POST['direction'] ?? 'alinacak';
         $amount = decimal_from_input($_POST['amount'] ?? '0');
         $due = $_POST['due_date'] ?? '';
@@ -406,7 +411,7 @@ page_header('Çekler', 'cekler');
           <label><span>Tutar</span><input data-money-input name="amount" type="text" inputmode="decimal" required value="<?php echo e($edit['amount'] ?? ''); ?>" placeholder="100000"></label>
           <label><span>Vade</span><input name="due_date" type="date" required value="<?php echo e($edit['due_date'] ?? date('Y-m-d')); ?>"></label>
           <label><span>Çek tarihi</span><input name="issue_date" type="date" value="<?php echo e($edit['issue_date'] ?? ''); ?>"></label>
-          <label class="wide"><span>Cari</span><select name="cari_id" required><option value="">Cari seç</option><?php foreach($cariler as $c): $selected=(string)($edit['cari_id'] ?? ($_GET['cari_id'] ?? ''))===(string)$c['id']; ?><option value="<?php echo e($c['id']); ?>" <?php echo $selected?'selected':''; ?>><?php echo e($c['name']); ?></option><?php endforeach; ?></select></label>
+          <label class="wide"><span>Cari</span><select name="cari_id" required><option value="">Cari seç</option><?php foreach($cariler as $c): if(resmi_birim_odemeleri_cari_adi_mi((string)$c['name'])) continue; $selected=(string)($edit['cari_id'] ?? ($_GET['cari_id'] ?? ''))===(string)$c['id']; ?><option value="<?php echo e($c['id']); ?>" <?php echo $selected?'selected':''; ?>><?php echo e($c['name']); ?></option><?php endforeach; ?></select></label>
           <label><span>Çek bankası (karşı taraf)</span><select name="bank_name"><option value="">Çek bankası seç</option><?php $currentBank=trim((string)($edit['bank_name'] ?? '')); if($currentBank!==''&&!in_array($currentBank,$bankList,true)): ?><option value="<?php echo e($currentBank); ?>" selected><?php echo e($currentBank); ?></option><?php endif; ?><?php foreach($bankList as $bank): ?><option value="<?php echo e($bank); ?>" <?php echo $currentBank===$bank?'selected':''; ?>><?php echo e($bank); ?></option><?php endforeach; ?></select></label>
           <label><span>Çek no</span><input name="check_no" value="<?php echo e($edit['check_no'] ?? ''); ?>" placeholder="Çek no"></label>
           <label><span>Şube</span><input name="branch_name" value="<?php echo e($edit['branch_name'] ?? ''); ?>"></label>

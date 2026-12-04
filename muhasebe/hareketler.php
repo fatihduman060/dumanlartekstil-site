@@ -513,6 +513,6 @@ page_header('Hareketler', 'hareketler');
     </div>
   </article>
 </section>
-<script src="assets/resmi-birim-odeme-form.js?v=1"></script>
+<script src="assets/resmi-birim-odeme-form.js?v=2"></script>
 <script src="assets/hareket-doviz-kur.js?v=2"></script>
 <?php page_footer(); ?>

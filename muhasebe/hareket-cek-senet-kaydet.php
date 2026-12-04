@@ -96,6 +96,10 @@ try {
     $categoryId = (int)($_POST['category_id'] ?? 0);
     $description = trim((string)($_POST['description'] ?? ''));
 
+    if (resmi_birim_odemeleri_cari_mi(db(), $cariId)) {
+        throw new RuntimeException('Resmî birim ödemeleri çek veya senet olarak kaydedilemez; banka gideri girin.');
+    }
+
     if (!in_array($kind, ['cek','senet'], true)) throw new RuntimeException('Çek veya senet türünü seçmelisin.');
     if (!in_array($type, ['tahsilat','odeme'], true)) throw new RuntimeException('Çek/senet için işlem türü Tahsilat veya Ödeme olmalı.');
     if ($amount <= 0) throw new RuntimeException('Tutarı kontrol etmelisin.');
