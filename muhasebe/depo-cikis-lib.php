@@ -504,6 +504,7 @@ function depo_cikis_post_to_cari(int $id): int
     try{
         satis_bag_lock();
         $row=satis_bag_row('warehouse_dispatches',$id);
+        if (satis_toplu_bag_rows($id)) throw new RuntimeException('Bu fiş mağaza faturalarına bağlı. Faturalar zaten cariye işlendiği için fiş ikinci kez cariye işlenemez.');
         if(!empty($row['is_cancelled'])) throw new RuntimeException('İptal edilmiş fiş cariye işlenemez.');
         if(depo_cikis_awaiting_preparation($row)) throw new RuntimeException('Önce fişi Hazırlandı olarak işaretleyin.');
         $cariId=(int)$row['cari_id']; $total=(float)$row['total'];
