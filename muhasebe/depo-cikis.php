@@ -10,7 +10,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         if($action==='save'){$id=depo_cikis_save($id);flash('success','Depo çıkış fişi kaydedildi.');redirect('depo-cikis.php?edit='.$id);}
         if($action==='prepared'){depo_cikis_mark_prepared($id);flash('success','Fiş Hazırlandı olarak işaretlendi.');redirect('depo-cikis.php#depo-list');}
         if($action==='processed'){depo_cikis_mark_processed($id);flash('success','Fiş Çıkış Yapıldı olarak işaretlendi.');redirect('depo-cikis.php#depo-list');}
-        if($action==='stores_invoiced'){depo_cikis_mark_stores_invoiced($id);flash('success','Fiş mağazalara faturalandı olarak işaretlendi; cariye yeni hareket eklenmedi.');redirect('depo-cikis.php#depo-list');}
+        if($action==='stores_invoiced'){depo_cikis_mark_stores_invoiced($id);flash('success','Fiş mağazalara faturalandı olarak işaretlendi; cariye yeni hareket eklenmedi.');redirect('depo-cikis.php?stores_invoiced_id='.$id.'#depo-list');}
         if($action==='post_cari'){$mid=depo_cikis_post_to_cari($id);flash('success','Fiş cariye işlendi. Hareket #'.$mid);redirect('depo-cikis.php#depo-list');}
     }catch(Throwable $e){flash('error',$e->getMessage());}
     redirect('depo-cikis.php'.($id>0?'?edit='.$id:''));
@@ -90,7 +90,7 @@ page_header('Depo Çıkış','depo_cikis');
       $stage=$posted?'posted':($storesInvoiced?'stores-invoiced':($preparing?'preparation':((int)$r['processed']?'completed':'pending')));
       $statusLabel=$posted?'Cariye işlendi':($storesInvoiced?'Mağazalara fatura kesildi':($preparing?'Hazırlanmayı bekliyor':((int)$r['processed']?'Çıkışı yapıldı':'Bekliyor')));
      ?>
-     <tr data-dispatch-stage="<?php echo e($stage); ?>">
+     <tr data-dispatch-stage="<?php echo e($stage); ?>" data-dispatch-id="<?php echo e($r['id']); ?>">
       <td><?php echo e(tr_date($r['dispatch_date'])); ?><br><small>#<?php echo e($r['dispatch_no']); ?></small></td>
       <td><?php echo e($r['customer_name']); ?></td>
       <td><strong><?php echo e(money((float)$r['total'])); ?> TL</strong><?php if((int)($r['discount_enabled']??0)===1): ?><br><small>%<?php echo e((string)$r['discount_rate']); ?> iskonto</small><?php endif; ?><?php if((int)($r['vat_enabled']??0)===1): ?><br><small>%<?php echo e((string)$r['vat_rate']); ?> KDV</small><?php endif; ?></td>

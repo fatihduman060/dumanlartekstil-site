@@ -28,7 +28,8 @@
     var preparationRows=[];
     var pendingRows=[];
     var completedRows=[];
-    var storesInvoicedRows=[];
+    var storesInvoicedGroups={};
+    var storesInvoicedOrder=[];
     var groups={};
     var order=[];
 
@@ -49,7 +50,12 @@
       }
 
       if(stage==='stores-invoiced'||(!stage&&/Mağazalara fatura kesildi/i.test(status))){
-        storesInvoicedRows.push(row);
+        var storeKey=norm(customer);
+        if(!storesInvoicedGroups[storeKey]){
+          storesInvoicedGroups[storeKey]={name:customer,rows:[]};
+          storesInvoicedOrder.push(storeKey);
+        }
+        storesInvoicedGroups[storeKey].rows.push(row);
         return;
       }
 
@@ -69,6 +75,9 @@
     // Türkçe alfabetik sıra; müşterinin kendi fiş sırası korunur.
     order.sort(function(a,b){
       return groups[a].name.localeCompare(groups[b].name,'tr-TR',{sensitivity:'base',numeric:true});
+    });
+    storesInvoicedOrder.sort(function(a,b){
+      return storesInvoicedGroups[a].name.localeCompare(storesInvoicedGroups[b].name,'tr-TR',{sensitivity:'base',numeric:true});
     });
 
     table.dataset.cariGrouped='1';
@@ -92,26 +101,32 @@
 
     sectionTitle('Cariye İşlenenler',order.reduce(function(total,key){return total+groups[key].rows.length;},0),'wd-group-archived-title',order.length?'Müşteriye göre aşağıda gruplanıyor':'Henüz cariye işlenen fiş yok');
 
-    order.forEach(function(key,index){
-      var group=groups[key];
-      var groupId='wd-cari-grup-'+index;
-      var header=document.createElement('tr');
-      header.className='wd-cari-group-head';
-      header.setAttribute('data-group',groupId);
-      header.setAttribute('aria-expanded','false');
-      header.innerHTML='<td colspan="6"><button type="button" class="wd-cari-group-toggle"><span class="wd-cari-group-arrow">▶</span><strong>'+escapeHtml(group.name)+'</strong><small>'+group.rows.length+' fiş · açmak için tıkla</small></button></td>';
-      tbody.appendChild(header);
+    function appendGroups(groupMap,keys,prefix,revealDispatchId){
+      keys.forEach(function(key,index){
+        var group=groupMap[key];
+        var groupId=prefix+index;
+        var reveal=!!revealDispatchId&&group.rows.some(function(row){return row.getAttribute('data-dispatch-id')===revealDispatchId;});
+        var header=document.createElement('tr');
+        header.className='wd-cari-group-head';
+        header.setAttribute('data-group',groupId);
+        header.setAttribute('aria-expanded',reveal?'true':'false');
+        header.innerHTML='<td colspan="6"><button type="button" class="wd-cari-group-toggle"><span class="wd-cari-group-arrow">'+(reveal?'▼':'▶')+'</span><strong>'+escapeHtml(group.name)+'</strong><small>'+group.rows.length+' fiş · '+(reveal?'kapatmak':'açmak')+' için tıkla</small></button></td>';
+        tbody.appendChild(header);
 
-      group.rows.forEach(function(row){
-        row.classList.add('wd-cari-group-row');
-        row.setAttribute('data-group-row',groupId);
-        row.hidden=true;
-        tbody.appendChild(row);
+        group.rows.forEach(function(row){
+          row.classList.add('wd-cari-group-row');
+          row.setAttribute('data-group-row',groupId);
+          row.hidden=!reveal;
+          tbody.appendChild(row);
+        });
+        if(reveal) setTimeout(function(){header.scrollIntoView({block:'center'});},0);
       });
-    });
+    }
 
-    sectionTitle('Mağazalara Fatura Kesilenler',storesInvoicedRows.length,'wd-group-stores-invoiced-title','Henüz mağazalara fatura kesilen fiş yok');
-    storesInvoicedRows.forEach(function(row){tbody.appendChild(row);});
+    appendGroups(groups,order,'wd-cari-grup-',null);
+
+    sectionTitle('Mağazalara Fatura Kesilenler',storesInvoicedOrder.reduce(function(total,key){return total+storesInvoicedGroups[key].rows.length;},0),'wd-group-stores-invoiced-title','Henüz mağazalara fatura kesilen fiş yok');
+    appendGroups(storesInvoicedGroups,storesInvoicedOrder,'wd-magaza-fatura-grup-',new URLSearchParams(location.search).get('stores_invoiced_id'));
 
     tbody.addEventListener('click',function(event){
       var button=event.target.closest('.wd-cari-group-toggle');
