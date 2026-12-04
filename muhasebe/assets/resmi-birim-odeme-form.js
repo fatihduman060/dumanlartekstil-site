@@ -7,12 +7,12 @@
   var account=form.querySelector('select[name="account_id"]');
   var dueDate=form.querySelector('input[name="due_date"]');
   var documentType=form.querySelector('select[name="document_type"]');
-  var instrumentKind=form.querySelector('select[name="instrument_kind"]');
-  var instrumentPanel=form.querySelector('.hareket-instrument-panel');
   if(!cari||!type||!account) return;
 
   function update(){
     var official=cari.selectedOptions[0]?.dataset.resmiBirim==='1';
+    var instrumentKind=form.querySelector('select[name="instrument_kind"]');
+    var instrumentPanel=form.querySelector('.hareket-instrument-panel');
     Array.prototype.forEach.call(type.options,function(option){option.disabled=official&&option.value!=='gider';});
     Array.prototype.forEach.call(account.options,function(option){
       option.disabled=official&&option.value!==''&&option.dataset.accountType!=='banka';
@@ -25,7 +25,10 @@
       Array.prototype.forEach.call(instrumentKind.options,function(option){option.disabled=official&&option.value!=='';});
       if(official) instrumentKind.value='';
     }
-    if(instrumentPanel) instrumentPanel.hidden=official;
+    if(instrumentPanel){
+      instrumentPanel.hidden=official;
+      instrumentPanel.style.display=official?'none':'';
+    }
     if(official){
       if(type.value!=='gider'){
         type.value='gider';
@@ -40,6 +43,9 @@
     }
   }
   cari.addEventListener('change',update);
+  form.addEventListener('change',function(){
+    if(cari.selectedOptions[0]?.dataset.resmiBirim==='1') update();
+  });
   window.addEventListener('load',update);
   update();
 })();
