@@ -8,7 +8,41 @@ function satis_bag_ensure(): void
         movement_source TEXT NOT NULL DEFAULT '', created_by INTEGER, created_at TEXT NOT NULL
     )");
     $tables = $pdo->query("SELECT name FROM sqlite_master WHERE type='table'")->fetchAll(PDO::FETCH_COLUMN);
+    // Bir sevk fişinin birden çok mağaza faturasına ait olması yalnızca belge
+    // referansıdır. Bu tablo cari hareketi paylaşmaz veya oluşturmaz.
+    $pdo->exec("CREATE TABLE IF NOT EXISTS dispatch_invoice_references (
+        invoice_id INTEGER PRIMARY KEY, dispatch_id INTEGER NOT NULL,
+        created_by INTEGER, created_at TEXT NOT NULL,
+        FOREIGN KEY(invoice_id) REFERENCES invoices(id) ON DELETE RESTRICT,
+        FOREIGN KEY(dispatch_id) REFERENCES warehouse_dispatches(id) ON DELETE RESTRICT
+    )");
+    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_dispatch_invoice_refs_dispatch ON dispatch_invoice_references(dispatch_id)');
     if (!in_array('invoices', $tables, true) || !in_array('warehouse_dispatches', $tables, true)) return;
+    $pdo->exec("CREATE TRIGGER IF NOT EXISTS dispatch_invoice_ref_guard_invoice BEFORE UPDATE ON invoices
+        WHEN EXISTS(SELECT 1 FROM dispatch_invoice_references WHERE invoice_id=OLD.id)
+        AND (NEW.cari_id IS NOT OLD.cari_id OR NEW.direction IS NOT OLD.direction
+          OR NEW.invoice_no IS NOT OLD.invoice_no OR NEW.total_amount IS NOT OLD.total_amount
+          OR NEW.currency IS NOT OLD.currency OR NEW.is_cancelled IS NOT OLD.is_cancelled
+          OR NEW.cari_movement_id IS NOT OLD.cari_movement_id)
+        BEGIN SELECT RAISE(ABORT, 'Önce sevk fişindeki çoklu fatura bağlantısını kaldırın.'); END");
+    $pdo->exec("CREATE TRIGGER IF NOT EXISTS dispatch_invoice_ref_guard_dispatch BEFORE UPDATE ON warehouse_dispatches
+        WHEN EXISTS(SELECT 1 FROM dispatch_invoice_references WHERE dispatch_id=OLD.id)
+        AND (NEW.cari_id IS NOT OLD.cari_id OR NEW.total IS NOT OLD.total
+          OR NEW.currency IS NOT OLD.currency OR NEW.is_cancelled IS NOT OLD.is_cancelled
+          OR NEW.posted_to_cari IS NOT OLD.posted_to_cari)
+        BEGIN SELECT RAISE(ABORT, 'Önce sevk fişindeki çoklu fatura bağlantısını kaldırın.'); END");
+    $pdo->exec("CREATE TRIGGER IF NOT EXISTS dispatch_invoice_ref_guard_movement BEFORE UPDATE ON movements
+        WHEN EXISTS(SELECT 1 FROM dispatch_invoice_references r JOIN invoices i ON i.id=r.invoice_id WHERE i.cari_movement_id=OLD.id)
+        AND (NEW.cari_id IS NOT OLD.cari_id OR NEW.amount IS NOT OLD.amount
+          OR NEW.currency IS NOT OLD.currency OR NEW.movement_type IS NOT OLD.movement_type
+          OR NEW.is_cancelled IS NOT OLD.is_cancelled)
+        BEGIN SELECT RAISE(ABORT, 'Önce sevk fişindeki çoklu fatura bağlantısını kaldırın.'); END");
+    $pdo->exec("CREATE TRIGGER IF NOT EXISTS dispatch_invoice_ref_delete_invoice BEFORE DELETE ON invoices
+        WHEN EXISTS(SELECT 1 FROM dispatch_invoice_references WHERE invoice_id=OLD.id)
+        BEGIN SELECT RAISE(ABORT, 'Önce sevk fişindeki çoklu fatura bağlantısını kaldırın.'); END");
+    $pdo->exec("CREATE TRIGGER IF NOT EXISTS dispatch_invoice_ref_delete_dispatch BEFORE DELETE ON warehouse_dispatches
+        WHEN EXISTS(SELECT 1 FROM dispatch_invoice_references WHERE dispatch_id=OLD.id)
+        BEGIN SELECT RAISE(ABORT, 'Önce sevk fişindeki çoklu fatura bağlantısını kaldırın.'); END");
     ensure_column($pdo, 'movements', 'currency', "TEXT NOT NULL DEFAULT 'TL'");
     // Guards also cover legacy quick-edit endpoints and concurrent stale requests.
     foreach (['invoices'=>['invoice_id', ['cari_id','direction','invoice_date','due_date','subtotal','vat_amount','total_amount','currency']],
@@ -37,6 +71,175 @@ function satis_bag_get(string $side, int $id): ?array
     $s = db()->prepare('SELECT * FROM sale_document_links WHERE '.$column.'=?');
     $s->execute([$id]);
     return $s->fetch() ?: null;
+}
+
+function satis_toplu_bag_rows(int $dispatchId): array
+{
+    $stmt = db()->prepare('SELECT i.id,i.invoice_no,i.invoice_date,i.total_amount,i.currency,i.cari_id,i.direction,
+        i.is_cancelled,i.cari_movement_id,r.dispatch_id
+        FROM dispatch_invoice_references r JOIN invoices i ON i.id=r.invoice_id
+        WHERE r.dispatch_id=? ORDER BY i.invoice_date,i.invoice_no,i.id');
+    $stmt->execute([$dispatchId]);
+    return $stmt->fetchAll();
+}
+
+function satis_toplu_bag_invoice_dispatch(int $invoiceId): int
+{
+    $stmt = db()->prepare('SELECT dispatch_id FROM dispatch_invoice_references WHERE invoice_id=?');
+    $stmt->execute([$invoiceId]);
+    return (int)($stmt->fetchColumn() ?: 0);
+}
+
+function satis_toplu_bag_total_cents(array $rows): int
+{
+    $total = 0;
+    foreach ($rows as $row) $total += (int)round((float)$row['total_amount'] * 100);
+    return $total;
+}
+
+function satis_toplu_bag_manual_candidates(array $invoice): array
+{
+    if ($invoice['direction'] !== 'giden' || empty($invoice['cari_id']) || empty($invoice['invoice_no'])
+        || !empty($invoice['is_cancelled']) || !empty($invoice['cari_movement_id'])
+        || !empty($invoice['posted_to_cari'])) return [];
+    $stmt = db()->prepare("SELECT m.id,m.description,m.movement_date,m.amount FROM movements m
+        WHERE m.cari_id=? AND m.currency=? AND m.movement_type='alacak'
+          AND m.movement_date=? AND ABS(m.amount-?)<0.005
+          AND COALESCE(m.is_cancelled,0)=0 AND m.account_id IS NULL
+          AND instr(m.description,?)>0
+          AND NOT EXISTS(SELECT 1 FROM invoices i WHERE i.cari_movement_id=m.id AND COALESCE(i.is_cancelled,0)=0)
+          AND NOT EXISTS(SELECT 1 FROM warehouse_dispatches w WHERE w.cari_movement_id=m.id AND COALESCE(w.is_cancelled,0)=0)
+        ORDER BY m.id");
+    $stmt->execute([(int)$invoice['cari_id'],$invoice['currency'],$invoice['invoice_date'],
+        (float)$invoice['total_amount'],trim((string)$invoice['invoice_no'])]);
+    return $stmt->fetchAll();
+}
+
+// Önceden elle girilen tek, kesin eşleşen cari hareketini faturaya sahiplenir.
+// Hareketin tutarı veya tarihi değişmez; ikinci bir hareket açılmaz.
+function satis_toplu_bag_adopt_manual_movement(int $dispatchId, int $invoiceId, int $movementId): void
+{
+    if (!can_write() || !can_process_warehouse_dispatch()) throw new RuntimeException('Fatura ve depo muhasebe yetkisi gerekir.');
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        satis_bag_lock();
+        $dispatch = satis_bag_row('warehouse_dispatches',$dispatchId);
+        $invoice = satis_bag_row('invoices',$invoiceId);
+        if (!empty($dispatch['is_cancelled']) || empty($dispatch['processed'])
+            || (int)$dispatch['cari_id'] !== (int)$invoice['cari_id']
+            || $dispatch['currency'] !== $invoice['currency']
+            || (int)$dispatch['posted_to_cari'] === 1 || satis_bag_active((int)$dispatch['cari_movement_id'])) {
+            throw new RuntimeException('Fatura ve sevk fişi aynı aktif cariye ve para birimine ait olmalı.');
+        }
+        if (satis_bag_get('invoice',$invoiceId) || satis_toplu_bag_invoice_dispatch($invoiceId)) {
+            throw new RuntimeException('Bu fatura zaten bir depo fişine bağlı.');
+        }
+        $candidates = satis_toplu_bag_manual_candidates($invoice);
+        if (count($candidates) !== 1 || (int)$candidates[0]['id'] !== $movementId) {
+            throw new RuntimeException('Mevcut cari hareketi tek ve kesin eşleşmiyor. Elle inceleyin.');
+        }
+        $stamp = now(); $user = current_user();
+        $pdo->prepare('UPDATE invoices SET cari_movement_id=?,posted_to_cari=1,posted_at=?,posted_by=?,updated_at=?
+            WHERE id=? AND cari_movement_id IS NULL AND posted_to_cari=0')
+            ->execute([$movementId,$stamp,$user['id']??null,$stamp,$invoiceId]);
+        if ($pdo->query('SELECT changes()')->fetchColumn() != 1) throw new RuntimeException('Faturanın cari durumu değişti; sayfayı yenileyin.');
+        $pdo->prepare('INSERT INTO audit_logs(user_id,username,entity_type,entity_id,action,old_value,new_value,detail,ip,created_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?)')->execute([
+                $user['id']??null,$user['username']??null,'fatura',$invoiceId,'mevcut_cari_hareketi_baglandi',
+                json_encode(['cari_movement_id'=>null]),json_encode(['cari_movement_id'=>$movementId]),
+                'Aynı numara, cari, tarih ve tutardaki önceden girilmiş hareket kullanıldı; yeni hareket oluşturulmadı.',client_ip(),$stamp
+            ]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
+
+// Belge referanslarını atomik değiştirir; faturaya veya fişe finansal kayıt yazmaz.
+function satis_toplu_bag_set(int $dispatchId, array $invoiceIds): void
+{
+    if (!can_write() || !can_process_warehouse_dispatch()) throw new RuntimeException('Fatura ve depo muhasebe yetkisi gerekir.');
+    $invoiceIds = array_values(array_unique(array_map('intval', $invoiceIds)));
+    if (in_array(0, $invoiceIds, true) || count($invoiceIds) > 200) throw new RuntimeException('Geçersiz fatura seçimi.');
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        satis_bag_lock();
+        $dispatch = satis_bag_row('warehouse_dispatches', $dispatchId);
+        if (!empty($dispatch['is_cancelled']) || empty($dispatch['processed'])) throw new RuntimeException('Yalnız çıkışı yapılmış aktif fişe fatura bağlanabilir.');
+        if ((int)($dispatch['cari_id'] ?? 0) <= 0) throw new RuntimeException('Fişin carisi bulunamadı.');
+        if (satis_bag_get('dispatch', $dispatchId)) throw new RuntimeException('Fiş zaten tek bir faturayla ortak cari hareketine bağlı.');
+        if (satis_bag_active((int)($dispatch['cari_movement_id'] ?? 0)) || (int)($dispatch['posted_to_cari'] ?? 0) === 1) {
+            throw new RuntimeException('Cariye işlenmiş fişe çoklu fatura bağlanamaz; önce finansal kayıtları inceleyin.');
+        }
+        $oldRows = satis_toplu_bag_rows($dispatchId);
+        $oldIds = array_map(static fn($r) => (int)$r['id'], $oldRows);
+        $rows = [];
+        $movementIds = [];
+        foreach ($invoiceIds as $invoiceId) {
+            $invoice = satis_bag_row('invoices', $invoiceId);
+            if (!empty($invoice['is_cancelled']) || $invoice['direction'] !== 'giden'
+                || (int)$invoice['cari_id'] !== (int)$dispatch['cari_id']
+                || $invoice['currency'] !== $dispatch['currency'] || (float)$invoice['total_amount'] <= 0) {
+                throw new RuntimeException('Yalnız aynı carinin aktif giden faturaları bağlanabilir.');
+            }
+            $movementId = satis_bag_active((int)($invoice['cari_movement_id'] ?? 0));
+            if (!$movementId) {
+                throw new RuntimeException('Önce seçilen faturanın cari hareketini kontrol edin: '.$invoice['invoice_no']);
+            }
+            $movement = satis_bag_row('movements', $movementId);
+            if ((int)$movement['cari_id'] !== (int)$dispatch['cari_id']
+                || $movement['movement_type'] !== 'alacak' || $movement['currency'] !== $invoice['currency']
+                || (int)round((float)$movement['amount'] * 100) !== (int)round((float)$invoice['total_amount'] * 100)
+                || isset($movementIds[$movementId])) {
+                throw new RuntimeException('Faturanın cari hareketi, tutarı veya carisi uyuşmuyor: '.$invoice['invoice_no']);
+            }
+            $movementIds[$movementId] = true;
+            if (satis_bag_get('invoice', $invoiceId)) throw new RuntimeException('Fatura zaten bire bir depo fişine bağlı: '.$invoice['invoice_no']);
+            $otherDispatch = satis_toplu_bag_invoice_dispatch($invoiceId);
+            if ($otherDispatch && $otherDispatch !== $dispatchId) throw new RuntimeException('Fatura başka fişe bağlı: '.$invoice['invoice_no']);
+            $rows[] = $invoice;
+        }
+        if (satis_toplu_bag_total_cents($rows) > (int)round((float)$dispatch['total'] * 100)) {
+            throw new RuntimeException('Seçili faturaların toplamı fiş tutarını aşıyor.');
+        }
+        $pdo->prepare('DELETE FROM dispatch_invoice_references WHERE dispatch_id=?')->execute([$dispatchId]);
+        $insert = $pdo->prepare('INSERT INTO dispatch_invoice_references(invoice_id,dispatch_id,created_by,created_at) VALUES(?,?,?,?)');
+        foreach ($invoiceIds as $invoiceId) $insert->execute([$invoiceId,$dispatchId,current_user()['id']??null,now()]);
+        $user = current_user();
+        $pdo->prepare('INSERT INTO audit_logs(user_id,username,entity_type,entity_id,action,old_value,new_value,detail,ip,created_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?)')->execute([
+                $user['id']??null,$user['username']??null,'depo_cikis',$dispatchId,'faturalar_baglandi',
+                json_encode(['invoice_ids'=>$oldIds],JSON_UNESCAPED_UNICODE),
+                json_encode(['invoice_ids'=>$invoiceIds],JSON_UNESCAPED_UNICODE),
+                'Çoklu fatura referansı; cari hareketi oluşturulmadı veya değiştirilmedi.',client_ip(),now()
+            ]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
+
+function satis_toplu_bag_display(string $side, int $id): void
+{
+    if ($side === 'invoice') {
+        $dispatchId = satis_toplu_bag_invoice_dispatch($id);
+        if (!$dispatchId) return;
+        $dispatch = satis_bag_row('warehouse_dispatches', $dispatchId);
+        echo '<div class="calc-note"><a href="depo-cikis-faturalar.php?id='.e($dispatchId).'">Sevk fişi #'.e($dispatch['dispatch_no']).' · çoklu fatura bağlantısı</a></div>';
+        return;
+    }
+    $rows = satis_toplu_bag_rows($id);
+    if (!$rows) return;
+    $dispatch = satis_bag_row('warehouse_dispatches', $id);
+    $total = satis_toplu_bag_total_cents($rows);
+    $difference = (int)round((float)$dispatch['total'] * 100) - $total;
+    echo '<div class="calc-note"><a href="depo-cikis-faturalar.php?id='.e($id).'">'.count($rows).' fatura bağlı</a> · '.e(money($total / 100)).' '.e($dispatch['currency']);
+    echo $difference === 0 ? ' · Tutar eşleşiyor' : ' · Kalan '.e(money($difference / 100)).' '.e($dispatch['currency']);
+    echo '<br>Bu fiş ayrıca cariye işlenmez.</div>';
 }
 
 function satis_bag_row(string $table, int $id): array
@@ -152,6 +355,9 @@ function satis_bag_set(int $invoiceId, int $dispatchId, bool $dateConfirmed, str
     $new = null;
     if ($dispatchId) {
         $i = satis_bag_row('invoices',$invoiceId); $d = satis_bag_row('warehouse_dispatches',$dispatchId);
+        if (satis_toplu_bag_invoice_dispatch($invoiceId) || satis_toplu_bag_rows($dispatchId)) {
+            throw new RuntimeException('Fatura veya fiş çoklu bağlantıda. Önce bu bağlantıyı kaldırın.');
+        }
         satis_bag_validate($i,$d,$dateConfirmed);
         if (satis_bag_get('dispatch',$dispatchId)) throw new RuntimeException('Bu depo çıkışı başka bir faturaya bağlı.');
         $mid = satis_bag_movement($i,$d);
@@ -193,7 +399,7 @@ function satis_bag_after_post(string $side, int $id, int $mid): void
 
 function satis_bag_display(string $side, int $id): void
 {
-    $link = satis_bag_get($side,$id); if (!$link) return;
+    $link = satis_bag_get($side,$id); if (!$link) { satis_toplu_bag_display($side,$id); return; }
     if ($side==='dispatch' && !can_process_warehouse_dispatch()) { echo '<div>Fatura bağlantısı mevcut.</div>'; return; }
     $invoice = satis_bag_row('invoices',(int)$link['invoice_id']);
     $dispatch = satis_bag_row('warehouse_dispatches',(int)$link['dispatch_id']);
