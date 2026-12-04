@@ -201,7 +201,7 @@ page_header($cari['name'], 'cariler');
     <p><?php echo e($cari['address'] ?: $cari['notes'] ?: 'Cari detayları, hareket geçmişi, belge arşivi ve çek takibi.'); ?></p>
   </div>
   <div class="hero-actions">
-    <?php if (can_write()): ?><a class="btn btn-primary" href="hareketler.php?cari_id=<?php echo e($id); ?>">Hareket ekle</a><a class="btn btn-secondary" href="cekler.php?cari_id=<?php echo e($id); ?>">Çek ekle</a><a class="btn btn-secondary" href="cariler.php?edit=<?php echo e($id); ?>">Cariyi düzenle</a><?php endif; ?>
+    <?php if (can_write()): ?><a class="btn btn-primary" href="hareketler.php?cari_id=<?php echo e($id); ?>">Hareket ekle</a><?php if (!$isResmiBirimOdemeleriCari): ?><a class="btn btn-secondary" href="cekler.php?cari_id=<?php echo e($id); ?>">Çek ekle</a><?php endif; ?><a class="btn btn-secondary" href="cariler.php?edit=<?php echo e($id); ?>">Cariyi düzenle</a><?php endif; ?>
     <a class="btn btn-secondary" href="cari-ekstre.php?id=<?php echo e($id); ?>" target="_blank">Ekstre/PDF</a>
   </div>
 </section>
@@ -264,7 +264,7 @@ page_header($cari['name'], 'cariler');
     <input name="movement_date" type="date" value="<?php echo e(date('Y-m-d')); ?>" required>
     <?php if (!$isResmiBirimOdemeleriCari): ?><input name="due_date" type="date" title="Vade tarihi"><?php endif; ?>
     <select name="account_id" <?php echo $isResmiBirimOdemeleriCari?'required':''; ?>><option value=""><?php echo $isResmiBirimOdemeleriCari?'Banka seçin':'Kasa/banka yok'; ?></option><?php foreach($accounts as $a): if($isResmiBirimOdemeleriCari && (string)$a['account_type']!=='banka') continue; ?><option value="<?php echo e($a['id']); ?>"><?php echo e($a['name']); ?></option><?php endforeach; ?></select>
-    <select name="document_type"><option value="">Belge türü</option><?php foreach(document_types() as $key=>$label): if($isResmiBirimOdemeleriCari && $key==='cek') continue; ?><option value="<?php echo e($key); ?>"><?php echo e($label); ?></option><?php endforeach; ?></select>
+    <select name="document_type"><option value="">Belge türü</option><?php foreach(document_types() as $key=>$label): if($isResmiBirimOdemeleriCari && in_array($key,['cek_gorseli','senet_gorseli'],true)) continue; ?><option value="<?php echo e($key); ?>"><?php echo e($label); ?></option><?php endforeach; ?></select>
     <input name="payment_method" placeholder="Nakit / EFT / kart">
     <input name="description" placeholder="Açıklama">
     <input name="document" type="file" accept="image/*,application/pdf">
