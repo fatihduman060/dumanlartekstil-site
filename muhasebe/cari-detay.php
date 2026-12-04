@@ -11,12 +11,7 @@ if (!$cari) {
     redirect('cariler.php');
 }
 
-$cariNameKey = strtoupper(strtr(trim((string)($cari['name'] ?? '')), [
-    'Ç'=>'C','Ğ'=>'G','İ'=>'I','Ö'=>'O','Ş'=>'S','Ü'=>'U',
-    'ç'=>'C','ğ'=>'G','ı'=>'I','i'=>'I','ö'=>'O','ş'=>'S','ü'=>'U',
-]));
-$cariNameKey = trim((string)(preg_replace('/[^A-Z0-9]+/', ' ', $cariNameKey) ?: $cariNameKey));
-$isResmiBirimOdemeleriCari = strpos($cariNameKey, 'RESMI BIRIM ODEMELERI') !== false;
+$isResmiBirimOdemeleriCari = resmi_birim_odemeleri_cari_adi_mi((string)($cari['name'] ?? ''));
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     require_write();
@@ -103,7 +98,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'quick_movement') {
         $type = $_POST['movement_type'] ?? '';
-        $resmiBirimCashExpense = $isResmiBirimOdemeleriCari && $type === 'odeme';
+        $resmiBirimCashExpense = $isResmiBirimOdemeleriCari;
         if ($resmiBirimCashExpense) $type = 'gider';
         $amount = decimal_from_input($_POST['amount'] ?? '0');
         $date = $_POST['movement_date'] ?: date('Y-m-d');
@@ -130,6 +125,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($isReturn) { $paymentMethodInput = ''; if ($docTypeInput === 'cek') $docTypeInput = null; }
         $checkLikeInput = ['movement_type'=>$type, 'due_date'=>$dueDateInput, 'payment_method'=>$paymentMethodInput, 'document_type'=>$docTypeInput];
         if (!movement_cash_direction($type) || movement_is_check_like($checkLikeInput)) $accountId = null;
+        if ($resmiBirimCashExpense) {
+            try { resmi_birim_odemeleri_banka_dogrula(db(), $accountId); }
+            catch (Throwable $e) { flash('error', $e->getMessage()); redirect('cari-detay.php?id=' . $id); }
+        }
         try { $doc = handle_upload('document'); }
         catch (Throwable $e) { flash('error', $e->getMessage()); redirect('cari-detay.php?id=' . $id); }
         $stmt = db()->prepare('INSERT INTO movements (cari_id, category_id, account_id, movement_type, amount, movement_date, due_date, payment_method, description, document_type, document_path, document_name, document_mime, created_by, created_at, updated_at) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
@@ -256,16 +255,16 @@ page_header($cari['name'], 'cariler');
 
 <?php if (can_write()): ?>
 <section class="panel-card">
-  <div class="card-head"><h3>Hızlı tahsilat / ödeme</h3><span><?php echo $isResmiBirimOdemeleriCari ? 'Bu caride ödeme gider sayılır; cari bakiyesi etkilenmez.' : 'İade, karşı tarafa geri gönderilen ürün için kaydedilir; kasa/bankayı etkilemez.'; ?></span></div>
+  <div class="card-head"><h3><?php echo $isResmiBirimOdemeleriCari ? 'Resmî birim ödemesi' : 'Hızlı tahsilat / ödeme'; ?></h3><span><?php echo $isResmiBirimOdemeleriCari ? 'Yalnız bankadan düşer ve raporda gider görünür; cari borç oluşturmaz.' : 'İade, karşı tarafa geri gönderilen ürün için kaydedilir; kasa/bankayı etkilemez.'; ?></span></div>
   <form method="post" enctype="multipart/form-data" class="filterbar multi ultra">
     <?php echo csrf_field(); ?>
     <input type="hidden" name="action" value="quick_movement">
-    <select name="movement_type" required><?php foreach (movement_entry_types() as $key=>$meta): ?><option value="<?php echo e($key); ?>" <?php echo $key===($isResmiBirimOdemeleriCari?'gider':'tahsilat') ? 'selected' : ''; ?>><?php echo e($meta['label']); ?></option><?php endforeach; ?></select>
+    <select name="movement_type" required><?php foreach ($isResmiBirimOdemeleriCari ? ['gider'=>['label'=>'Resmî birim ödemesi (Gider)']] : movement_entry_types() as $key=>$meta): ?><option value="<?php echo e($key); ?>" <?php echo $key===($isResmiBirimOdemeleriCari?'gider':'tahsilat') ? 'selected' : ''; ?>><?php echo e($meta['label']); ?></option><?php endforeach; ?></select>
     <input data-money-input name="amount" type="text" inputmode="decimal" placeholder="Tutar" required>
     <input name="movement_date" type="date" value="<?php echo e(date('Y-m-d')); ?>" required>
-    <input name="due_date" type="date" title="Vade tarihi">
-    <select name="account_id"><option value="">Kasa/banka yok</option><?php foreach($accounts as $a): ?><option value="<?php echo e($a['id']); ?>"><?php echo e($a['name']); ?></option><?php endforeach; ?></select>
-    <select name="document_type"><option value="">Belge türü</option><?php foreach(document_types() as $key=>$label): ?><option value="<?php echo e($key); ?>"><?php echo e($label); ?></option><?php endforeach; ?></select>
+    <?php if (!$isResmiBirimOdemeleriCari): ?><input name="due_date" type="date" title="Vade tarihi"><?php endif; ?>
+    <select name="account_id" <?php echo $isResmiBirimOdemeleriCari?'required':''; ?>><option value=""><?php echo $isResmiBirimOdemeleriCari?'Banka seçin':'Kasa/banka yok'; ?></option><?php foreach($accounts as $a): if($isResmiBirimOdemeleriCari && (string)$a['account_type']!=='banka') continue; ?><option value="<?php echo e($a['id']); ?>"><?php echo e($a['name']); ?></option><?php endforeach; ?></select>
+    <select name="document_type"><option value="">Belge türü</option><?php foreach(document_types() as $key=>$label): if($isResmiBirimOdemeleriCari && $key==='cek') continue; ?><option value="<?php echo e($key); ?>"><?php echo e($label); ?></option><?php endforeach; ?></select>
     <input name="payment_method" placeholder="Nakit / EFT / kart">
     <input name="description" placeholder="Açıklama">
     <input name="document" type="file" accept="image/*,application/pdf">

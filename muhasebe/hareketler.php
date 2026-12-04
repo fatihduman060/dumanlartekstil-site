@@ -35,7 +35,7 @@ function hareket_muhtelif_cari_mi(?int $cariId): bool
 
 function hareket_resmi_birim_odemeleri_cari_mi(?int $cariId): bool
 {
-    return strpos(hareket_cari_adi_anahtari($cariId), 'RESMI BIRIM ODEMELERI') !== false;
+    return resmi_birim_odemeleri_cari_mi(db(), $cariId);
 }
 
 function hareket_muhtelif_nakitlerini_duzelt(): void
@@ -91,10 +91,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $id = (int)($_POST['id'] ?? 0);
         $type = $_POST['movement_type'] ?? '';
         $postedCariId = ($_POST['cari_id'] ?? '') !== '' ? (int)$_POST['cari_id'] : null;
+        $resmiBirimCashExpense = hareket_resmi_birim_odemeleri_cari_mi($postedCariId);
+        if ($resmiBirimCashExpense) $type = 'gider';
         // A return category is authoritative even for old/cached forms posting gider.
         try {
-            $type = customer_return_entry_type((string)$type, (int)($_POST['category_id'] ?? 0), $postedCariId);
-            if (in_array($type, ['iade', RETURN_PAYABLE_REDUCTION_TYPE], true)) {
+            if (!$resmiBirimCashExpense) $type = customer_return_entry_type((string)$type, (int)($_POST['category_id'] ?? 0), $postedCariId);
+            if (!$resmiBirimCashExpense && in_array($type, ['iade', RETURN_PAYABLE_REDUCTION_TYPE], true)) {
                 if (!$postedCariId) throw new RuntimeException('İade için cari seçilmeli.');
                 if ($id > 0) customer_return_assert_unlinked(db(), $id);
                 $type = resolve_return_movement_type(db(), $postedCariId, hareket_currency_value($_POST['currency'] ?? 'TL'), (string)($_POST['movement_date'] ?? date('Y-m-d')), $id);
@@ -104,7 +106,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             redirect('hareketler.php' . ($id > 0 ? '?edit=' . $id : ''));
         }
         $muhtelifCashExpense = hareket_muhtelif_cari_mi($postedCariId) && $type === 'odeme';
-        $resmiBirimCashExpense = hareket_resmi_birim_odemeleri_cari_mi($postedCariId) && $type === 'odeme';
         $neutralCashExpense = $muhtelifCashExpense || $resmiBirimCashExpense;
         if ($neutralCashExpense) $type = 'gider';
         $amount = decimal_from_input($_POST['amount'] ?? '0');
@@ -159,6 +160,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt->execute([$id]);
             $oldMovement = $stmt->fetch() ?: null;
             $oldDoc = $oldMovement ? ['path'=>$oldMovement['document_path'] ?? null, 'name'=>$oldMovement['document_name'] ?? null, 'mime'=>$oldMovement['document_mime'] ?? null] : null;
+            if ($resmiBirimCashExpense && $oldMovement && ((int)($oldMovement['check_id'] ?? 0) > 0 || (int)($oldMovement['is_check_adjustment'] ?? 0) === 1)) {
+                flash('error', 'Çek bağlantılı eski hareket bu formdan resmî birim giderine dönüştürülemez.');
+                redirect('hareketler.php?edit=' . $id);
+            }
         }
         try {
             $doc = handle_upload('document', $oldDoc);
@@ -174,6 +179,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($isReturn) { $paymentMethodInput = ''; if ($docTypeInput === 'cek') $docTypeInput = null; }
         $checkLikeInput = ['movement_type' => $type, 'due_date' => $dueDateInput, 'payment_method' => $paymentMethodInput, 'document_type' => $docTypeInput];
         if (!movement_cash_direction($type) || movement_is_check_like($checkLikeInput)) $accountId = null;
+        if ($resmiBirimCashExpense) {
+            try { resmi_birim_odemeleri_banka_dogrula(db(), $accountId); }
+            catch (Throwable $e) { flash('error', $e->getMessage()); redirect('hareketler.php' . ($id > 0 ? '?edit='.$id : '')); }
+        }
         $rateInput = trim((string)($_POST['exchange_rate'] ?? ''));
         $exchangeRate = $currency === 'TL' ? null : ($rateInput !== '' ? decimal_from_input($rateInput) : null);
         $accountAmountTl = null;
@@ -429,7 +438,7 @@ page_header('Hareketler', 'hareketler');
       <?php echo csrf_field(); ?>
       <input type="hidden" name="action" value="save"><input type="hidden" name="id" value="<?php echo e($edit['id'] ?? 0); ?>">
       <div class="movement-top-row">
-        <label class="movement-cari-wide">Cari<select name="cari_id"><option value="">Cari seçilmedi</option><?php foreach($cariler as $c): $selected=(string)($edit['cari_id'] ?? ($_GET['cari_id'] ?? ''))===(string)$c['id']; ?><option value="<?php echo e($c['id']); ?>" <?php echo $selected?'selected':''; ?>><?php echo e($c['name']); ?> — <?php echo e($c['cari_type']); ?></option><?php endforeach; ?></select></label>
+        <label class="movement-cari-wide">Cari<select name="cari_id"><option value="">Cari seçilmedi</option><?php foreach($cariler as $c): $selected=(string)($edit['cari_id'] ?? ($_GET['cari_id'] ?? ''))===(string)$c['id']; ?><option value="<?php echo e($c['id']); ?>" <?php echo resmi_birim_odemeleri_cari_adi_mi((string)$c['name'])?'data-resmi-birim="1"':''; ?> <?php echo $selected?'selected':''; ?>><?php echo e($c['name']); ?> — <?php echo e($c['cari_type']); ?></option><?php endforeach; ?></select></label>
       <label>Tip<select name="movement_type" required data-cash-type><?php $entryTypes = $edit ? movement_types() : movement_entry_types(); foreach ($entryTypes as $key=>$meta): if ($key===RETURN_PAYABLE_REDUCTION_TYPE) continue; ?><option value="<?php echo e($key); ?>" <?php echo (in_array(($edit['movement_type'] ?? ''), ['iade',RETURN_PAYABLE_REDUCTION_TYPE],true)?$key==='iade':(($edit['movement_type'] ?? ($_GET['movement_type'] ?? ''))===$key))?'selected':''; ?>><?php echo e($meta['label']); ?></option><?php endforeach; ?></select><small>İade, karşı tarafa geri gönderilen ürün için kaydedilir; kasa/bankayı etkilemez. Özel Alacak genel bakiyeye işlemez.</small></label>
         <label>Kategori<select name="category_id"><option value="">Kategori yok</option><?php foreach($movementFormCategories as $cat): ?><option value="<?php echo e($cat['id']); ?>" <?php echo ((string)($edit['category_id'] ?? '')===(string)$cat['id'])?'selected':''; ?>><?php echo e($cat['name']); ?></option><?php endforeach; ?></select></label>
       </div>
@@ -443,7 +452,7 @@ page_header('Hareketler', 'hareketler');
         <label>Vade tarihi<input name="due_date" type="date" value="<?php echo e($edit['due_date'] ?? ''); ?>"></label>
       </div>
       <div class="two-col">
-        <label>Ödeme/Kasa hesabı<select name="account_id"><option value="">Kasa/banka seçilmedi</option><?php foreach($accounts as $a): ?><option value="<?php echo e($a['id']); ?>" <?php echo ((string)($edit['account_id'] ?? '')===(string)$a['id'])?'selected':''; ?>><?php echo e($a['name']); ?> — <?php echo e(account_type_label($a['account_type'])); ?></option><?php endforeach; ?></select><small>Tahsilat/gelir hesaba eklenir; ödeme/gider hesaptan düşer. Dövizli işlemlerde TL karşılığı kullanılır.</small></label>
+        <label>Ödeme/Kasa hesabı<select name="account_id"><option value="">Kasa/banka seçilmedi</option><?php foreach($accounts as $a): ?><option value="<?php echo e($a['id']); ?>" data-account-type="<?php echo e($a['account_type']); ?>" <?php echo ((string)($edit['account_id'] ?? '')===(string)$a['id'])?'selected':''; ?>><?php echo e($a['name']); ?> — <?php echo e(account_type_label($a['account_type'])); ?></option><?php endforeach; ?></select><small>Tahsilat/gelir hesaba eklenir; ödeme/gider hesaptan düşer. Dövizli işlemlerde TL karşılığı kullanılır.</small></label>
         <label>Ödeme yöntemi<input name="payment_method" placeholder="Nakit, EFT, kart..." value="<?php echo e($edit['payment_method'] ?? ''); ?>"></label>
       </div>
       <div class="two-col">
@@ -504,5 +513,6 @@ page_header('Hareketler', 'hareketler');
     </div>
   </article>
 </section>
+<script src="assets/resmi-birim-odeme-form.js?v=1"></script>
 <script src="assets/hareket-doviz-kur.js?v=2"></script>
 <?php page_footer(); ?>
