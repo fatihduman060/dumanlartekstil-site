@@ -138,7 +138,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         sync_movement_to_check($newId);
         log_action('Hızlı cari hareketi eklendi', $cari['name'] . ' - ' . movement_label($type) . ' ' . money($amount));
         audit_action('hareket', $newId, 'eklendi', null, ['cari_id'=>$id,'type'=>$type,'amount'=>$amount,'date'=>$date,'account_id'=>$accountId], $cari['name']);
-        flash('success', $resmiBirimCashExpense ? 'Resmi Birim Ödemeleri gider olarak kaydedildi. Cari bakiyesi etkilenmedi; seçilen banka/kasa hesabından düşüldü.' : 'Hızlı hareket eklendi.');
+        flash('success', $resmiBirimCashExpense ? 'Resmî birim ödemesi gider olarak kaydedildi. Cari bakiyesi etkilenmedi; seçilen banka hesabından düşüldü.' : 'Hızlı hareket eklendi.');
         redirect('cari-detay.php?id=' . $id);
     }
 }

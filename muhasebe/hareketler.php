@@ -223,7 +223,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             sync_movement_account_transaction($id);
             if ($currency === 'TL') sync_movement_to_check($id);
             log_action('Hareket güncellendi', '#' . $id . ' ' . movement_label($type) . ' ' . hareket_money($amount, $currency)); audit_action('hareket', $id, 'guncellendi', $oldMovement, ['type'=>$type,'amount'=>$amount,'currency'=>$currency,'exchange_rate'=>$exchangeRate,'account_amount_tl'=>$accountAmountTl,'date'=>$date,'cari_id'=>$payload[0],'account_id'=>$accountId], movement_label($type));
-            flash('success', $neutralCashExpense ? ($resmiBirimCashExpense ? 'Resmi Birim Ödemeleri hareketi gider olarak güncellendi. Cari bakiyesi etkilenmedi; seçilen banka/kasa hesabından düşüldü.' : 'Muhtelif ödeme gider olarak güncellendi. Cari bakiyesi etkilenmedi; seçilen banka/kasa hesabından düşüldü.') : 'Hareket güncellendi.');
+            flash('success', $neutralCashExpense ? ($resmiBirimCashExpense ? 'Resmî birim ödemesi gider olarak güncellendi. Cari bakiyesi etkilenmedi; seçilen banka hesabından düşüldü.' : 'Muhtelif ödeme gider olarak güncellendi. Cari bakiyesi etkilenmedi; seçilen banka/kasa hesabından düşüldü.') : 'Hareket güncellendi.');
         } else {
             $stmt = db()->prepare('INSERT INTO movements (cari_id, category_id, account_id, movement_type, amount, currency, exchange_rate, account_amount_tl, movement_date, due_date, payment_method, description, document_type, document_path, document_name, document_mime, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
             $stmt->execute(array_merge($payload, [current_user()['id'], now(), now()]));
@@ -231,7 +231,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             sync_movement_account_transaction($newId);
             if ($currency === 'TL') sync_movement_to_check($newId);
             log_action('Hareket eklendi', movement_label($type) . ' ' . hareket_money($amount, $currency)); audit_action('hareket', $newId, 'eklendi', null, ['type'=>$type,'amount'=>$amount,'currency'=>$currency,'exchange_rate'=>$exchangeRate,'account_amount_tl'=>$accountAmountTl,'date'=>$date,'cari_id'=>$payload[0],'account_id'=>$accountId], movement_label($type));
-            flash('success', $neutralCashExpense ? ($resmiBirimCashExpense ? 'Resmi Birim Ödemeleri hareketi gider olarak kaydedildi. Cari bakiyesi etkilenmedi; seçilen banka/kasa hesabından düşüldü.' : 'Muhtelif ödeme gider olarak kaydedildi. Cari bakiyesi etkilenmedi; seçilen banka/kasa hesabından düşüldü.') : 'Hareket eklendi.');
+            flash('success', $neutralCashExpense ? ($resmiBirimCashExpense ? 'Resmî birim ödemesi gider olarak kaydedildi. Cari bakiyesi etkilenmedi; seçilen banka hesabından düşüldü.' : 'Muhtelif ödeme gider olarak kaydedildi. Cari bakiyesi etkilenmedi; seçilen banka/kasa hesabından düşüldü.') : 'Hareket eklendi.');
         }
         redirect('hareketler.php');
     }
