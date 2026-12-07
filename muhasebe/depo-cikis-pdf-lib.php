@@ -100,8 +100,9 @@ function depo_cikis_pdf(array $row): WarehouseDispatchPdf
     $pdf->Ln(3);
     if ($pdf->GetY()>265) $pdf->AddPage(); else $pdf->tableHeader();
     foreach ($row['items'] as $i=>$item) {
+        $unit = trim((string)($item['quantity_unit'] ?? ''));
         $pdf->productRow([$item['product_barcode'],$item['product_name'],
-            number_format((float)$item['quantity'],0,',','.'),
+            depo_cikis_quantity_text((float)$item['quantity'], $unit),
             money((float)$item['unit_price']),money((float)$item['line_total'])],$i%2===1);
     }
     if ($pdf->GetY()>240) $pdf->AddPage();

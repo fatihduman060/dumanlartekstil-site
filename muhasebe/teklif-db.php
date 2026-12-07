@@ -334,6 +334,7 @@ function teklif_parse_items_from_post(): array
     $types = is_array($_POST['product_type'] ?? null) ? $_POST['product_type'] : [];
     $qtys = is_array($_POST['quantity'] ?? null) ? $_POST['quantity'] : [];
     $prices = is_array($_POST['unit_price'] ?? null) ? $_POST['unit_price'] : [];
+    $quantityUnits = is_array($_POST['quantity_unit'] ?? null) ? $_POST['quantity_unit'] : null;
     $max = max(count($barcodes), count($names), count($types), count($qtys), count($prices));
     $items = [];
     for ($i = 0; $i < $max; $i++) {
@@ -344,7 +345,9 @@ function teklif_parse_items_from_post(): array
         $price = teklif_decimal($prices[$i] ?? '0');
         if ($barcode === '' && $name === '' && $type === '' && $qty <= 0 && $price <= 0) continue;
         $line = $qty * $price;
-        $items[] = ['product_barcode'=>$barcode, 'product_name'=>$name, 'product_type'=>$type, 'quantity'=>$qty, 'unit_price'=>$price, 'line_total'=>$line];
+        $item = ['product_barcode'=>$barcode, 'product_name'=>$name, 'product_type'=>$type, 'quantity'=>$qty, 'unit_price'=>$price, 'line_total'=>$line];
+        if ($quantityUnits !== null) $item['quantity_unit'] = trim((string)($quantityUnits[$i] ?? ''));
+        $items[] = $item;
     }
     return $items;
 }
