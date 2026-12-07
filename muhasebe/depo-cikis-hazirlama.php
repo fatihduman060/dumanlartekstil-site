@@ -63,6 +63,7 @@ table{width:100%;border-collapse:collapse;table-layout:fixed;border:1px solid va
 th{padding:2.5mm 1.5mm;background:var(--navy);color:var(--gold2);text-align:left;font-size:2.7mm}td{padding:2.4mm 1.5mm;border:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere;font-size:3mm}tr{break-inside:avoid;page-break-inside:avoid}
 .number{width:8%;text-align:center}.barcode{width:19%}.name{width:34%}.kind{width:20%}.quantity{width:11%;text-align:center;font-weight:900;font-size:4mm}.check{width:8%;text-align:center}.box{display:inline-block;width:4mm;height:4mm;border:2px solid #344457;border-radius:2px}.empty{padding:18px;text-align:center;color:#667}
 .footer{margin-top:4mm;border-top:1px solid #b9c3cc;padding-top:2.5mm;color:#52606d;font-size:2.8mm}.footer strong{color:var(--navy)}
+.quantity .unit{display:block;font-size:2.7mm;color:#70511f}.quantity .unit.missing{color:#a01810;font-size:2.4mm}
 @page{size:A4;margin:0}
 @media print{body{background:#fff}.toolbar{display:none}.page{width:210mm;min-height:297mm;margin:0;box-shadow:none}.header{height:49mm;padding-top:5mm;border-top-width:2.4mm}.logo{width:111mm;height:30mm;margin-bottom:2.5mm}.brand-line{font-size:3.05mm}.contact{height:9.5mm;font-size:2.18mm;grid-template-columns:30mm 41mm 49mm 30mm 1fr}.contact div{gap:.9mm;padding:0 1mm}.contact div:last-child{font-size:2mm;line-height:1.18}.contact .web-cell{font-size:2mm;padding:0 .55mm}.ico{width:4.5mm;height:4.5mm}.wa svg{width:2.9mm;height:2.9mm}.content{padding:7mm 9.5mm 10mm}.customer-info{padding:2.2mm 2.8mm;margin-bottom:2.6mm}.date-row{min-height:10mm}td{padding:1.8mm 1.3mm}.header,.contact,th,.note{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
 </style>
@@ -76,11 +77,11 @@ th{padding:2.5mm 1.5mm;background:var(--navy);color:var(--gold2);text-align:left
   <div class="doc-head"><div><div class="customer-name"><?php echo e((string)($row['customer_name'] ?? '')); ?></div><?php if ($customerAddress !== ''): ?><div class="customer-info"><b>Adres</b><span><?php echo e($customerAddress); ?></span></div><?php endif; ?><div class="city"><?php echo e($city ?: '-'); ?></div></div><div class="date-box"><div class="date-row"><b>SİPARİŞ TARİHİ</b><strong><?php echo e(tr_date((string)($row['dispatch_date'] ?? date('Y-m-d')))); ?></strong></div><div class="date-row"><b>SİPARİŞ NO</b><strong><?php echo e($dispatchNo); ?></strong></div></div></div>
   <?php if ($note !== ''): ?><div class="note"><b>NOT / HAZIRLAMA TALİMATI</b><?php echo e($note); ?></div><?php endif; ?>
   <table aria-label="Ürün hazırlama listesi">
-    <thead><tr><th class="number">#</th><th class="barcode">Barkod</th><th class="name">Ürün adı</th><th class="kind">Açıklama</th><th class="quantity">Adet</th><th class="check">Kontrol</th></tr></thead>
+    <thead><tr><th class="number">#</th><th class="barcode">Barkod</th><th class="name">Ürün adı</th><th class="kind">Açıklama</th><th class="quantity">Miktar</th><th class="check">Kontrol</th></tr></thead>
     <tbody>
     <?php if (!$items): ?><tr><td class="empty" colspan="6">Bu fişte hazırlanacak ürün bulunmuyor.</td></tr><?php endif; ?>
-    <?php foreach ($items as $index => $item): ?>
-      <tr><td class="number"><?php echo $index + 1; ?></td><td><?php echo e((string)($item['product_barcode'] ?? '')); ?></td><td><?php echo e((string)($item['product_name'] ?? '')); ?></td><td><?php echo e((string)($item['product_type'] ?? '')); ?></td><td class="quantity"><?php echo e(number_format((float)($item['quantity'] ?? 0), 0, ',', '.')); ?></td><td class="check"><span class="box" aria-label="Kontrol kutusu"></span></td></tr>
+    <?php foreach ($items as $index => $item): $unit=(string)($item['quantity_unit'] ?? ''); ?>
+      <tr><td class="number"><?php echo $index + 1; ?></td><td><?php echo e((string)($item['product_barcode'] ?? '')); ?></td><td><?php echo e((string)($item['product_name'] ?? '')); ?></td><td><?php echo e((string)($item['product_type'] ?? '')); ?></td><td class="quantity"><?php echo e(depo_cikis_quantity_text((float)($item['quantity'] ?? 0))); ?><span class="unit<?php echo $unit===''?' missing':''; ?>"><?php echo e($unit !== '' ? $unit : 'Birim seçilmedi'); ?></span></td><td class="check"><span class="box" aria-label="Kontrol kutusu"></span></td></tr>
     <?php endforeach; ?>
     </tbody>
   </table>

@@ -64,9 +64,11 @@ function depo_cikis_db_ensure(): void
     $pdo->exec("CREATE TABLE IF NOT EXISTS warehouse_dispatch_items (
         id INTEGER PRIMARY KEY AUTOINCREMENT, dispatch_id INTEGER NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0,
         product_barcode TEXT, product_name TEXT, product_type TEXT, quantity REAL NOT NULL DEFAULT 0,
+        quantity_unit TEXT NOT NULL DEFAULT '',
         unit_price REAL NOT NULL DEFAULT 0, line_total REAL NOT NULL DEFAULT 0,
         FOREIGN KEY(dispatch_id) REFERENCES warehouse_dispatches(id) ON DELETE CASCADE
     )");
+    ensure_column($pdo, 'warehouse_dispatch_items', 'quantity_unit', "TEXT NOT NULL DEFAULT ''");
     try {
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_warehouse_dispatch_date ON warehouse_dispatches(dispatch_date,id)');
     } catch (Throwable $e) {
@@ -180,9 +182,11 @@ function depo_cikis_from_offer(int $offerId): int
         ]);
         $dispatchId = (int)$pdo->lastInsertId();
 
+        $offerUnit = strtoupper(trim((string)($offer['quantity_label'] ?? '')));
+        if (!in_array($offerUnit, ['DZ', 'BAĞ'], true)) $offerUnit = '';
         $itemStmt = $pdo->prepare('INSERT INTO warehouse_dispatch_items
-            (dispatch_id,sort_order,product_barcode,product_name,product_type,quantity,unit_price,line_total)
-            VALUES (?,?,?,?,?,?,?,?)');
+            (dispatch_id,sort_order,product_barcode,product_name,product_type,quantity,quantity_unit,unit_price,line_total)
+            VALUES (?,?,?,?,?,?,?,?,?)');
         foreach ($items as $index => $item) {
             $itemStmt->execute([
                 $dispatchId,
@@ -191,6 +195,7 @@ function depo_cikis_from_offer(int $offerId): int
                 (string)($item['product_name'] ?? ''),
                 (string)($item['product_type'] ?? ''),
                 (float)($item['quantity'] ?? 0),
+                $offerUnit,
                 (float)($item['unit_price'] ?? 0),
                 round((float)($item['line_total'] ?? ((float)($item['quantity'] ?? 0) * (float)($item['unit_price'] ?? 0))), 2),
             ]);
@@ -233,6 +238,12 @@ function depo_cikis_load(int $id): ?array
     if(!$row) return null;
     $s=db()->prepare('SELECT * FROM warehouse_dispatch_items WHERE dispatch_id=? ORDER BY sort_order,id'); $s->execute([$id]);
     $row['items']=$s->fetchAll(); return $row;
+}
+
+function depo_cikis_quantity_text(float $quantity, string $unit = ''): string
+{
+    $number = rtrim(rtrim(number_format($quantity, 3, ',', '.'), '0'), ',');
+    return $number . ($unit !== '' ? ' ' . $unit : '');
 }
 
 /** Read-only, current balance summary; this is not a historical balance snapshot. */
@@ -349,6 +360,12 @@ function depo_cikis_save(int $id): int
     if($existing && (int)($existing['is_cancelled']??0)===1) throw new RuntimeException('İptal edilmiş depo çıkış fişi düzenlenemez.');
     if($existing && !depo_cikis_can_edit($existing)) throw new RuntimeException('Bu fişi düzenleme yetkiniz yok.');
     $items=teklif_parse_items_from_post(); if(!$items) throw new RuntimeException('En az bir ürün girilmeli.');
+    foreach ($items as &$item) {
+        $unit = strtoupper(trim((string)($item['quantity_unit'] ?? 'DZ')));
+        if (!in_array($unit, ['', 'DZ', 'BAĞ'], true)) throw new RuntimeException('Ürün miktar birimi yalnız DZ veya BAĞ olabilir.');
+        $item['quantity_unit'] = $unit;
+    }
+    unset($item);
     $items=depo_cikis_urun_secimini_dogrula($items);
 
     $subtotal=round((float)array_sum(array_column($items,'line_total')),2);
@@ -396,9 +413,9 @@ function depo_cikis_save(int $id): int
             $pdo->prepare('INSERT INTO warehouse_dispatches(dispatch_no,dispatch_date,cari_id,customer_name,customer_city,customer_address,note,currency,subtotal,discount_enabled,discount_rate,discount_amount,vat_enabled,vat_rate,vat_amount,total,updated_at,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')->execute($data);
             $id=(int)$pdo->lastInsertId();
         }
-        $s=$pdo->prepare('INSERT INTO warehouse_dispatch_items(dispatch_id,sort_order,product_barcode,product_name,product_type,quantity,unit_price,line_total) VALUES(?,?,?,?,?,?,?,?)');
+        $s=$pdo->prepare('INSERT INTO warehouse_dispatch_items(dispatch_id,sort_order,product_barcode,product_name,product_type,quantity,quantity_unit,unit_price,line_total) VALUES(?,?,?,?,?,?,?,?,?)');
         foreach($items as $i=>$item){
-            $s->execute([$id,$i,$item['product_barcode'],$item['product_name'],$item['product_type'],$item['quantity'],$item['unit_price'],$item['line_total']]);
+            $s->execute([$id,$i,$item['product_barcode'],$item['product_name'],$item['product_type'],$item['quantity'],$item['quantity_unit'],$item['unit_price'],$item['line_total']]);
             teklif_save_product_suggestion($item['product_name'],$item['product_type'],(float)$item['unit_price'],$item['product_barcode']);
         }
 
