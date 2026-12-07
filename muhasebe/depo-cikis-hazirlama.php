@@ -12,6 +12,14 @@ if (!$row || !depo_cikis_can_view($row)) {
     http_response_code(404);
     exit('Fiş bulunamadı.');
 }
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if ((string)($_POST['action'] ?? '') !== 'confirm_printed' || !verify_csrf($_POST['csrf_token'] ?? null)) {
+        http_response_code(403);
+        exit('Yazdırma durumu kaydedilemedi. Sayfayı yenileyip tekrar deneyin.');
+    }
+    depo_cikis_mark_preparation_printed((int)$row['id'], (int)(current_user()['id'] ?? 0));
+    redirect('depo-cikis-hazirlama.php?id=' . (int)$row['id']);
+}
 
 $items = array_values(array_filter($row['items'] ?? [], static function (array $item): bool {
     return trim((string)($item['product_barcode'] ?? '')) !== ''
@@ -23,6 +31,7 @@ $note = trim((string)($row['note'] ?? ''));
 $dispatchNo = (string)($row['dispatch_no'] ?? '');
 $customerAddress = trim((string)($row['customer_address'] ?? ''));
 $city = trim((string)($row['customer_city'] ?? ''));
+$printedAt = depo_cikis_preparation_printed_at((int)$row['id']);
 ?>
 <!doctype html>
 <html lang="tr">
@@ -34,8 +43,10 @@ $city = trim((string)($row['customer_city'] ?? ''));
 *{box-sizing:border-box}
 :root{--navy:#061a33;--gold:#c49a4f;--gold2:#efd28a;--line:#e6dfd2}
 body{margin:0;background:#dfe3e7;color:var(--navy);font:14px Arial,Helvetica,sans-serif}
-.toolbar{position:sticky;top:0;z-index:2;display:flex;justify-content:center;gap:12px;padding:12px;background:var(--navy)}
+.toolbar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;justify-content:center;gap:12px;padding:12px;background:var(--navy)}
 .toolbar button,.toolbar a{border:0;border-radius:999px;padding:10px 16px;background:#fff;color:var(--navy);font-weight:800;text-decoration:none;cursor:pointer}
+.toolbar .printed{background:#d1fae5;color:#065f46}.toolbar .printed-status{align-self:center;color:#d1fae5;font-weight:800}
+.print-confirmation{width:100%;display:flex;align-items:center;justify-content:center;gap:10px;color:#fff;font-weight:800}.print-confirmation[hidden]{display:none}.print-confirmation .yes{background:#d1fae5;color:#065f46}
 .page{width:210mm;min-height:297mm;margin:14px auto;background:#fff;box-shadow:0 10px 28px #0003}
 .header{height:55mm;padding:7mm 10mm 0;border-top:3mm solid var(--navy);background:linear-gradient(180deg,#fff 0,#fff 80%,#fbf7ef 100%);text-align:center}
 .logo{display:block;width:118mm;height:34mm;object-fit:contain;margin:0 auto 4mm}
@@ -68,7 +79,8 @@ th{padding:2.5mm 1.5mm;background:var(--navy);color:var(--gold2);text-align:left
 </style>
 </head>
 <body>
-<div class="toolbar"><button type="button" onclick="window.print()">Hazırlama listesini yazdır / PDF al</button><a href="depo-cikis.php?edit=<?php echo (int)$row['id']; ?>">Depo çıkışına dön</a></div>
+<div class="toolbar"><button type="button" class="<?php echo $printedAt!==''?'printed':''; ?>" onclick="window.print()">Hazırlama listesini yazdır / PDF al</button><a href="depo-cikis.php?edit=<?php echo (int)$row['id']; ?>">Depo çıkışına dön</a><?php if ($printedAt !== ''): ?><span class="printed-status">✓ Yazdırıldı: <?php echo e($printedAt); ?></span><?php endif; ?><div class="print-confirmation" id="printConfirmation" hidden><span>Çıktıyı aldınız mı?</span><button type="button" class="yes" id="confirmPrintedYes">Evet, yazdırıldı</button><button type="button" id="confirmPrintedNo">Hayır</button></div></div>
+<form method="post" id="confirmPrintedForm" hidden><?php echo csrf_field(); ?><input type="hidden" name="action" value="confirm_printed"></form>
 <main class="page">
   <section class="header"><img class="logo" src="assets/dumanlar-logo-arkaplansiz.png?v=20" alt="Dumanlar"><div class="brand-line">HAZIRLAMA LİSTESİ</div></section>
   <section class="contact"><div><span class="ico">T</span>0 (356) 715 82 83</div><div><span class="ico">M</span>dumanlartekstil@yahoo.com</div><div class="web-cell"><span class="ico">W</span>www.dumanlartekstil.com.tr</div><div><span class="ico wa" aria-label="WhatsApp"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16.02 3.2A12.73 12.73 0 0 0 5.2 22.65L3.8 28.8l6.29-1.66A12.74 12.74 0 1 0 16.02 3.2Zm0 23.12c-2.05 0-4.06-.6-5.78-1.74l-.41-.27-3.74.99 1-3.64-.27-.42a10.35 10.35 0 1 1 9.2 5.08Zm5.96-7.74c-.33-.16-1.93-.95-2.23-1.06-.3-.11-.52-.16-.74.16-.22.33-.85 1.06-1.04 1.28-.19.22-.38.25-.7.08-.33-.16-1.38-.51-2.63-1.62-.97-.86-1.62-1.92-1.81-2.25-.19-.33-.02-.5.14-.66.15-.15.33-.38.49-.57.16-.19.22-.33.33-.55.11-.22.05-.41-.03-.57-.08-.16-.74-1.78-1.01-2.44-.27-.64-.54-.55-.74-.56h-.63c-.22 0-.57.08-.87.41-.3.33-1.14 1.11-1.14 2.71s1.17 3.15 1.33 3.37c.16.22 2.3 3.51 5.57 4.92.78.34 1.39.54 1.86.69.78.25 1.49.21 2.05.13.63-.09 1.93-.79 2.2-1.55.27-.76.27-1.42.19-1.55-.08-.14-.3-.22-.63-.38Z"/></svg></span>0 (356) 715 82 83</div><div class="address-cell"><span class="ico">A</span><span class="address-text"><span>Kelkit Osb Mah. Beyllikbükü Cad. No:8</span><strong>ERBAA/TOKAT</strong></span></div></section>
@@ -87,5 +99,25 @@ th{padding:2.5mm 1.5mm;background:var(--navy);color:var(--gold2);text-align:left
   <div class="footer"><strong><?php echo count($items); ?> ürün kalemi</strong> · Bu liste yalnız ürün hazırlamak içindir.</div>
   </div>
 </main>
+<script>
+<?php if ($printedAt !== ''): ?>
+try {
+  localStorage.setItem('depo-hazirlama-yazdirildi', JSON.stringify({
+    id: <?php echo (int)$row['id']; ?>,
+    printedAt: <?php echo json_encode($printedAt, JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT); ?>,
+    updated: Date.now()
+  }));
+} catch (error) {}
+<?php endif; ?>
+window.addEventListener('afterprint', function () {
+  document.getElementById('printConfirmation').hidden = false;
+});
+document.getElementById('confirmPrintedYes').addEventListener('click', function () {
+  document.getElementById('confirmPrintedForm').submit();
+});
+document.getElementById('confirmPrintedNo').addEventListener('click', function () {
+  document.getElementById('printConfirmation').hidden = true;
+});
+</script>
 </body>
 </html>
