@@ -73,7 +73,7 @@ page_header('Depo Çıkış','depo_cikis');
     <div class="wd-total-line"><span>KDV:</span><strong id="wdVatTotal">0,00 TL</strong></div>
     <div class="wd-total-line grand"><span>Genel toplam:</span><strong id="wdTotal">0,00 TL</strong></div>
    </div>
-   <div class="wd-actions"><button class="primary">Kaydet</button><button type="button" id="wdAdd">Satır ekle</button><?php if($edit): ?><a target="_blank" rel="noopener noreferrer" href="depo-cikis-yazdir.php?id=<?php echo e($edit['id']); ?>">Yazdır</a><a target="_blank" rel="noopener noreferrer" href="depo-cikis-yazdir.php?id=<?php echo e($edit['id']); ?>&pdf=1">PDF görüntüle</a><?php depo_cikis_share_button((int)$edit['id']); ?><a href="depo-cikis.php">Yeni fiş</a><?php endif; ?></div>
+   <div class="wd-actions"><button class="primary">Kaydet</button><button type="button" id="wdAdd">Satır ekle</button><?php if($edit): ?><a target="_blank" rel="noopener noreferrer" href="depo-cikis-hazirlama.php?id=<?php echo e($edit['id']); ?>">Fiyatsız Hazırlama Listesi</a><a target="_blank" rel="noopener noreferrer" href="depo-cikis-yazdir.php?id=<?php echo e($edit['id']); ?>">Yazdır</a><a target="_blank" rel="noopener noreferrer" href="depo-cikis-yazdir.php?id=<?php echo e($edit['id']); ?>&pdf=1">PDF görüntüle</a><?php depo_cikis_share_button((int)$edit['id']); ?><a href="depo-cikis.php">Yeni fiş</a><?php endif; ?></div>
   </form>
  </section>
  <section class="wd-card" id="depo-list">
@@ -98,6 +98,7 @@ page_header('Depo Çıkış','depo_cikis');
       <td><?php echo e($r['creator_name']?:'-'); ?></td>
       <td><div class="wd-actions">
        <?php if(depo_cikis_can_edit($r)): ?><a href="depo-cikis.php?edit=<?php echo e($r['id']); ?>">Düzenle</a><?php endif; ?>
+       <a target="_blank" rel="noopener noreferrer" href="depo-cikis-hazirlama.php?id=<?php echo e($r['id']); ?>">Fiyatsız Hazırlama Listesi</a>
        <a target="_blank" rel="noopener noreferrer" href="depo-cikis-yazdir.php?id=<?php echo e($r['id']); ?>">Yazdır</a>
        <a target="_blank" rel="noopener noreferrer" href="depo-cikis-yazdir.php?id=<?php echo e($r['id']); ?>&pdf=1">PDF görüntüle</a>
        <?php depo_cikis_share_button((int)$r['id']); ?>
