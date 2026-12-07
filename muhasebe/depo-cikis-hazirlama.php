@@ -29,7 +29,7 @@ $city = trim((string)($row['customer_city'] ?? ''));
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fiyatsız Hazırlama Listesi #<?php echo e($dispatchNo); ?></title>
+<title>Hazırlama Listesi #<?php echo e($dispatchNo); ?></title>
 <style>
 *{box-sizing:border-box}
 :root{--navy:#061a33;--gold:#c49a4f;--gold2:#efd28a;--line:#e6dfd2}
@@ -70,12 +70,12 @@ th{padding:2.5mm 1.5mm;background:var(--navy);color:var(--gold2);text-align:left
 <body>
 <div class="toolbar"><button type="button" onclick="window.print()">Hazırlama listesini yazdır / PDF al</button><a href="depo-cikis.php?edit=<?php echo (int)$row['id']; ?>">Depo çıkışına dön</a></div>
 <main class="page">
-  <section class="header"><img class="logo" src="assets/dumanlar-logo-arkaplansiz.png?v=20" alt="Dumanlar"><div class="brand-line">FİYATSIZ HAZIRLAMA LİSTESİ</div></section>
+  <section class="header"><img class="logo" src="assets/dumanlar-logo-arkaplansiz.png?v=20" alt="Dumanlar"><div class="brand-line">HAZIRLAMA LİSTESİ</div></section>
   <section class="contact"><div><span class="ico">T</span>0 (356) 715 82 83</div><div><span class="ico">M</span>dumanlartekstil@yahoo.com</div><div class="web-cell"><span class="ico">W</span>www.dumanlartekstil.com.tr</div><div><span class="ico wa" aria-label="WhatsApp"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16.02 3.2A12.73 12.73 0 0 0 5.2 22.65L3.8 28.8l6.29-1.66A12.74 12.74 0 1 0 16.02 3.2Zm0 23.12c-2.05 0-4.06-.6-5.78-1.74l-.41-.27-3.74.99 1-3.64-.27-.42a10.35 10.35 0 1 1 9.2 5.08Zm5.96-7.74c-.33-.16-1.93-.95-2.23-1.06-.3-.11-.52-.16-.74.16-.22.33-.85 1.06-1.04 1.28-.19.22-.38.25-.7.08-.33-.16-1.38-.51-2.63-1.62-.97-.86-1.62-1.92-1.81-2.25-.19-.33-.02-.5.14-.66.15-.15.33-.38.49-.57.16-.19.22-.33.33-.55.11-.22.05-.41-.03-.57-.08-.16-.74-1.78-1.01-2.44-.27-.64-.54-.55-.74-.56h-.63c-.22 0-.57.08-.87.41-.3.33-1.14 1.11-1.14 2.71s1.17 3.15 1.33 3.37c.16.22 2.3 3.51 5.57 4.92.78.34 1.39.54 1.86.69.78.25 1.49.21 2.05.13.63-.09 1.93-.79 2.2-1.55.27-.76.27-1.42.19-1.55-.08-.14-.3-.22-.63-.38Z"/></svg></span>0 (356) 715 82 83</div><div class="address-cell"><span class="ico">A</span><span class="address-text"><span>Kelkit Osb Mah. Beyllikbükü Cad. No:8</span><strong>ERBAA/TOKAT</strong></span></div></section>
   <div class="content">
   <div class="doc-head"><div><div class="customer-name"><?php echo e((string)($row['customer_name'] ?? '')); ?></div><?php if ($customerAddress !== ''): ?><div class="customer-info"><b>Adres</b><span><?php echo e($customerAddress); ?></span></div><?php endif; ?><div class="city"><?php echo e($city ?: '-'); ?></div></div><div class="date-box"><div class="date-row"><b>SİPARİŞ TARİHİ</b><strong><?php echo e(tr_date((string)($row['dispatch_date'] ?? date('Y-m-d')))); ?></strong></div><div class="date-row"><b>SİPARİŞ NO</b><strong><?php echo e($dispatchNo); ?></strong></div></div></div>
   <?php if ($note !== ''): ?><div class="note"><b>NOT / HAZIRLAMA TALİMATI</b><?php echo e($note); ?></div><?php endif; ?>
-  <table aria-label="Fiyatsız ürün hazırlama listesi">
+  <table aria-label="Ürün hazırlama listesi">
     <thead><tr><th class="number">#</th><th class="barcode">Barkod</th><th class="name">Ürün adı</th><th class="kind">Açıklama</th><th class="quantity">Adet</th><th class="check">Kontrol</th></tr></thead>
     <tbody>
     <?php if (!$items): ?><tr><td class="empty" colspan="6">Bu fişte hazırlanacak ürün bulunmuyor.</td></tr><?php endif; ?>
