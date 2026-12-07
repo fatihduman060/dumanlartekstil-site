@@ -38,6 +38,7 @@ $quantityInputValue=static function($value): string {
 $listWhere=[$warehouseHasCancelled?'COALESCE(w.is_cancelled,0)=0':'1=1'];
 $listSql.=' WHERE '.implode(' AND ',$listWhere).' ORDER BY w.dispatch_date DESC,w.id DESC';
 $s=db()->prepare($listSql);$s->execute($params);$list=$s->fetchAll();$items=$edit['items']??[];$rows=max(6,count($items)+2);
+$preparationPrintAt=db()->query('SELECT dispatch_id,printed_at FROM warehouse_dispatch_preparation_prints')->fetchAll(PDO::FETCH_KEY_PAIR);
 $multiLinkedMap=array_fill_keys(array_map('intval',db()->query('SELECT DISTINCT dispatch_id FROM dispatch_invoice_references')->fetchAll(PDO::FETCH_COLUMN)),true);
 $cariJson=json_encode($cariler,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
 page_header('Depo Çıkış','depo_cikis');
@@ -46,6 +47,7 @@ page_header('Depo Çıkış','depo_cikis');
 .wd{display:grid;gap:16px;max-width:1500px;margin:auto}.wd-hero{padding:20px 22px;border-radius:22px;background:linear-gradient(135deg,#102818,#23613c);color:#fff}.wd-hero h2{margin:4px 0}.wd-hero p{margin:0;color:#e4f0e8}.wd-card{padding:18px;border:1px solid #e5dccf;border-radius:20px;background:#fff}.wd-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:11px}.wd-grid label{display:grid;gap:5px;font-size:12px;font-weight:850}.wd-grid .wide{grid-column:span 2}.wd-grid input,.wd-grid select,.wd-grid textarea{width:100%;min-height:42px;padding:9px;border:1px solid #ddd2c1;border-radius:11px}.wd-check{display:flex!important;align-items:center;gap:9px;min-height:42px;padding:9px 11px;border:1px solid #ddd2c1;border-radius:11px;background:#fff}.wd-check input{width:auto!important;min-height:auto!important}.wd-table{overflow:auto;margin-top:15px;border:1px solid #e5dccf;border-radius:14px}.wd table{width:100%;border-collapse:collapse;min-width:980px;table-layout:auto}.wd th{padding:10px;background:#16482e;color:#fff;text-align:left;font-size:11px}.wd td{padding:8px;border-bottom:1px solid #eee5d9;vertical-align:top}.wd-table input{width:100%;min-height:38px;padding:7px;border:1px solid #ddd2c1;border-radius:9px}.wd-col-name{min-width:280px}.wd-col-desc{width:190px;min-width:190px;max-width:190px}.wd-col-qty{width:110px;min-width:110px}.wd-col-price{width:130px;min-width:130px}.wd-col-total{width:120px;min-width:120px}.wd-col-remove{width:42px;min-width:42px;text-align:center}.wd-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:14px}.wd-actions a,.wd-actions button{display:inline-flex;align-items:center;border:1px solid #d9cfbf;border-radius:999px;padding:8px 12px;background:#fff;color:#173f29;font-weight:850;text-decoration:none;cursor:pointer}.wd-actions .primary{background:#16482e;color:#fff}.wd-actions form{display:inline}.status{display:inline-flex;padding:4px 8px;border-radius:999px;font-size:11px;font-weight:900;background:#fff2d8;color:#885f0b}.status.done{background:#e7f6eb;color:#216b39}.wd-totals{display:grid;justify-content:end;gap:5px;margin-top:12px;color:#173f29}.wd-total-line{display:grid;grid-template-columns:160px 160px;gap:10px;text-align:right;align-items:center}.wd-total-line strong{font-size:16px}.wd-total-line.discount strong{color:#b64242}.wd-total-line.grand strong{font-size:22px}.muted{color:#776f64}.wd-product-help{display:block;margin-top:8px;color:#776f64;font-size:11px;font-weight:700}@media(max-width:800px){.wd-grid{grid-template-columns:1fr 1fr}.wd-grid .wide{grid-column:1/-1}}@media(max-width:520px){.wd-grid{grid-template-columns:1fr}.wd-grid .wide{grid-column:1}.wd-card{padding:12px}.wd-hero{padding:17px}.wd-total-line{grid-template-columns:1fr 1fr}}
 </style>
 <style>.status.preparation{background:#fff0d5;color:#80531a}.wd textarea[name="note"]{font-size:16px;font-weight:850;color:#b42318}</style>
+<style>.wd-actions a.preparation-printed{background:#d1fae5;border-color:#6ee7b7;color:#065f46}</style>
 <div class="wd" style="display:grid!important">
  <section class="wd-hero"><small>MAĞAZA / DEPO ÇIKIŞ</small><h2>Sipariş fişi hazırla</h2><p>Siparişleri hazırla, depo çıkışını tamamla ve fişleri yazdır.</p></section>
  <section class="wd-card">
@@ -73,7 +75,7 @@ page_header('Depo Çıkış','depo_cikis');
     <div class="wd-total-line"><span>KDV:</span><strong id="wdVatTotal">0,00 TL</strong></div>
     <div class="wd-total-line grand"><span>Genel toplam:</span><strong id="wdTotal">0,00 TL</strong></div>
    </div>
-   <div class="wd-actions"><button class="primary">Kaydet</button><button type="button" id="wdAdd">Satır ekle</button><?php if($edit): ?><a target="_blank" rel="noopener noreferrer" href="depo-cikis-hazirlama.php?id=<?php echo e($edit['id']); ?>">Fiyatsız Hazırlama Listesi</a><a target="_blank" rel="noopener noreferrer" href="depo-cikis-yazdir.php?id=<?php echo e($edit['id']); ?>">Yazdır</a><a target="_blank" rel="noopener noreferrer" href="depo-cikis-yazdir.php?id=<?php echo e($edit['id']); ?>&pdf=1">PDF görüntüle</a><?php depo_cikis_share_button((int)$edit['id']); ?><a href="depo-cikis.php">Yeni fiş</a><?php endif; ?></div>
+   <div class="wd-actions"><button class="primary">Kaydet</button><button type="button" id="wdAdd">Satır ekle</button><?php if($edit): ?><a class="<?php echo !empty($preparationPrintAt[(int)$edit['id']])?'preparation-printed':''; ?>" data-preparation-id="<?php echo (int)$edit['id']; ?>" title="<?php echo !empty($preparationPrintAt[(int)$edit['id']])?e('Son çıktı: '.$preparationPrintAt[(int)$edit['id']]):'Henüz yazdırılmadı'; ?>" target="_blank" rel="noopener noreferrer" href="depo-cikis-hazirlama.php?id=<?php echo e($edit['id']); ?>">Fiyatsız Hazırlama Listesi<?php echo !empty($preparationPrintAt[(int)$edit['id']])?' · Yazdırıldı':''; ?></a><a target="_blank" rel="noopener noreferrer" href="depo-cikis-yazdir.php?id=<?php echo e($edit['id']); ?>">Yazdır</a><a target="_blank" rel="noopener noreferrer" href="depo-cikis-yazdir.php?id=<?php echo e($edit['id']); ?>&pdf=1">PDF görüntüle</a><?php depo_cikis_share_button((int)$edit['id']); ?><a href="depo-cikis.php">Yeni fiş</a><?php endif; ?></div>
   </form>
  </section>
  <section class="wd-card" id="depo-list">
@@ -98,7 +100,7 @@ page_header('Depo Çıkış','depo_cikis');
       <td><?php echo e($r['creator_name']?:'-'); ?></td>
       <td><div class="wd-actions">
        <?php if(depo_cikis_can_edit($r)): ?><a href="depo-cikis.php?edit=<?php echo e($r['id']); ?>">Düzenle</a><?php endif; ?>
-       <a target="_blank" rel="noopener noreferrer" href="depo-cikis-hazirlama.php?id=<?php echo e($r['id']); ?>">Fiyatsız Hazırlama Listesi</a>
+       <a class="<?php echo !empty($preparationPrintAt[(int)$r['id']])?'preparation-printed':''; ?>" data-preparation-id="<?php echo (int)$r['id']; ?>" title="<?php echo !empty($preparationPrintAt[(int)$r['id']])?e('Son çıktı: '.$preparationPrintAt[(int)$r['id']]):'Henüz yazdırılmadı'; ?>" target="_blank" rel="noopener noreferrer" href="depo-cikis-hazirlama.php?id=<?php echo e($r['id']); ?>">Fiyatsız Hazırlama Listesi<?php echo !empty($preparationPrintAt[(int)$r['id']])?' · Yazdırıldı':''; ?></a>
        <a target="_blank" rel="noopener noreferrer" href="depo-cikis-yazdir.php?id=<?php echo e($r['id']); ?>">Yazdır</a>
        <a target="_blank" rel="noopener noreferrer" href="depo-cikis-yazdir.php?id=<?php echo e($r['id']); ?>&pdf=1">PDF görüntüle</a>
        <?php depo_cikis_share_button((int)$r['id']); ?>
@@ -222,4 +224,19 @@ foreach(array_unique($shareIds) as $shareId) depo_cikis_share_form($shareId);
 </script>
 <script src="assets/musteri-urun-son-fiyat.js?v=9"></script>
 <script src="assets/belge-urun-oneri.js?v=4"></script>
+<script>
+window.addEventListener('storage', function (event) {
+  if (event.key !== 'depo-hazirlama-yazdirildi' || !event.newValue) return;
+  try {
+    const status = JSON.parse(event.newValue);
+    const id = Number(status.id);
+    if (!Number.isInteger(id) || id <= 0) return;
+    document.querySelectorAll('[data-preparation-id="' + id + '"]').forEach(function (link) {
+      link.classList.add('preparation-printed');
+      link.textContent = 'Fiyatsız Hazırlama Listesi · Yazdırıldı';
+      link.title = 'Son çıktı: ' + String(status.printedAt || '');
+    });
+  } catch (error) {}
+});
+</script>
 <?php page_footer(); ?>

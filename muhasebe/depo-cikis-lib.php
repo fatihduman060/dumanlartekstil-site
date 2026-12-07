@@ -67,6 +67,10 @@ function depo_cikis_db_ensure(): void
         unit_price REAL NOT NULL DEFAULT 0, line_total REAL NOT NULL DEFAULT 0,
         FOREIGN KEY(dispatch_id) REFERENCES warehouse_dispatches(id) ON DELETE CASCADE
     )");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS warehouse_dispatch_preparation_prints (
+        dispatch_id INTEGER PRIMARY KEY, printed_at TEXT NOT NULL, printed_by INTEGER,
+        FOREIGN KEY(dispatch_id) REFERENCES warehouse_dispatches(id) ON DELETE CASCADE
+    )");
     try {
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_warehouse_dispatch_date ON warehouse_dispatches(dispatch_date,id)');
     } catch (Throwable $e) {
@@ -233,6 +237,22 @@ function depo_cikis_load(int $id): ?array
     if(!$row) return null;
     $s=db()->prepare('SELECT * FROM warehouse_dispatch_items WHERE dispatch_id=? ORDER BY sort_order,id'); $s->execute([$id]);
     $row['items']=$s->fetchAll(); return $row;
+}
+
+function depo_cikis_preparation_printed_at(int $id): string
+{
+    depo_cikis_db_ensure();
+    $stmt = db()->prepare('SELECT printed_at FROM warehouse_dispatch_preparation_prints WHERE dispatch_id=?');
+    $stmt->execute([$id]);
+    return (string)($stmt->fetchColumn() ?: '');
+}
+
+function depo_cikis_mark_preparation_printed(int $id, int $userId): void
+{
+    depo_cikis_db_ensure();
+    db()->prepare('INSERT INTO warehouse_dispatch_preparation_prints (dispatch_id,printed_at,printed_by)
+        VALUES (?,?,?) ON CONFLICT(dispatch_id) DO UPDATE SET printed_at=excluded.printed_at,printed_by=excluded.printed_by')
+        ->execute([$id,now(),$userId ?: null]);
 }
 
 /** Read-only, current balance summary; this is not a historical balance snapshot. */
