@@ -108,7 +108,7 @@ function fiyat_listeleri_items(array $rows): array
         foreach($products as $p) {
             $ok=true;$identified=false;
             if($barcode!=='') {$identified=true;$ok=$ok && teklif_normalize_barcode($barcode)===teklif_normalize_barcode((string)$p['barcode'],$p['name'],(string)$p['product_type']);}
-            if($article!=='') {$identified=true;$a=teklif_article_from_text($article);$ok=$ok && $a!=='' && $a===teklif_article_from_text($p['name']);}
+            if($article!=='') {$identified=true;$a=teklif_article_from_text($article);$ok=$ok && $a!=='' && $a===urun_article($p);}
             if(!$identified && $name!=='') {$identified=true;$ok=$ok && fiyat_listeleri_header($name)===fiyat_listeleri_header($p['name']);}
             if($identified && $ok) $matches[]=$p;
         }

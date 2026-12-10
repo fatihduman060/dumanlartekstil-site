@@ -21,7 +21,7 @@
   }
 
   function article(product) {
-    return articleFromValue(product.name) || articleFromValue(product.barcode);
+    return articleFromValue(product.article) || articleFromValue(product.name) || articleFromValue(product.barcode);
   }
 
   var catalog = products.map(function (product) {

@@ -39,7 +39,10 @@ function muf_product_maps(array $products): array
         $type = trim((string)($product['product_type'] ?? ''));
         $rawBarcode = trim((string)($product['barcode'] ?? ''));
         $barcode = teklif_normalize_barcode($rawBarcode, $name, $type);
-        $article = teklif_article_from_text($rawBarcode) ?: teklif_article_from_text($name) ?: teklif_article_from_text($type);
+        $article = teklif_article_from_text((string)($product['article'] ?? ''))
+            ?: teklif_article_from_text($rawBarcode)
+            ?: teklif_article_from_text($name)
+            ?: teklif_article_from_text($type);
         $normName = muf_norm($name);
         $normType = muf_norm($type);
 
@@ -47,6 +50,7 @@ function muf_product_maps(array $products): array
             'id'=>$id,
             'barcode'=>$barcode,
             'name'=>$name,
+            'article'=>$article,
             'product_type'=>$type,
         ];
         muf_unique_map_add($maps['barcode'], $barcode, $id);

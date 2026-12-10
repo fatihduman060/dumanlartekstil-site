@@ -81,6 +81,7 @@ $productJson = json_encode(array_map(function ($p) {
     return [
         'id' => (int)($p['id'] ?? 0),
         'barcode' => (string)($p['barcode'] ?? ''),
+        'article' => urun_article($p),
         'name' => (string)($p['name'] ?? ''),
         'product_type' => (string)($p['product_type'] ?? ''),
         'list_unit_price' => isset($p['list_unit_price']) ? (float)$p['list_unit_price'] : null,
@@ -423,5 +424,5 @@ page_header('Teklif Ver', 'teklif_ver');
 })();
 </script>
 <script src="assets/musteri-urun-son-fiyat.js?v=9"></script>
-<script src="assets/belge-urun-oneri.js?v=4"></script>
+<script src="assets/belge-urun-oneri.js?v=5"></script>
 <?php page_footer(); ?>
