@@ -71,7 +71,8 @@ function teklif_seratekstil_requested_offer(): array
 
     $products = teklif_products_for_select();
     foreach ($products as $product) {
-        $candidateArticle = teklif_article_from_text((string)($product['barcode'] ?? ''))
+        $candidateArticle = teklif_article_from_text((string)($product['article'] ?? ''))
+            ?: teklif_article_from_text((string)($product['barcode'] ?? ''))
             ?: teklif_article_from_text((string)($product['name'] ?? ''))
             ?: teklif_article_from_text((string)($product['product_type'] ?? ''));
         $candidateBarcode = teklif_normalize_barcode(

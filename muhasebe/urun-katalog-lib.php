@@ -8,6 +8,7 @@ function urun_norm(string $value): string
 
 function urun_article(array $product): string
 {
+    // A manual correction takes precedence; legacy cards still use their name/barcode.
     return teklif_article_from_text((string)($product['article'] ?? ''))
         ?: teklif_article_from_text((string)($product['name'] ?? ''))
         ?: teklif_article_from_text((string)($product['barcode'] ?? ''))
@@ -186,6 +187,37 @@ function urun_name_update(int $id, string $rawName, string $expectedName): void
             }
             $pdo->prepare('UPDATE offer_products SET name=?,updated_at=? WHERE id=?')->execute([$name, now(), $id]);
             urun_audit($id, 'adi_guncellendi', ['name'=>$old['name']], ['name'=>$name]);
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
+
+function urun_article_update(int $id, string $rawArticle, string $expectedArticle): void
+{
+    $article = trim($rawArticle);
+    if ($article !== '' && !preg_match('/^[0-9]{4}$/D', $article)) {
+        throw new RuntimeException('Artikel 4 rakam olmalı (ör. 6004). Boş bırakılırsa ürün adından alınır.');
+    }
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $pdo->exec('UPDATE offer_products SET id=id WHERE id=-1');
+        $s = $pdo->prepare('SELECT * FROM offer_products WHERE id=? AND is_active=1');
+        $s->execute([$id]);
+        $old = $s->fetch();
+        if (!$old) throw new RuntimeException('Ürün bulunamadı.');
+        if ((string)($old['article'] ?? '') !== $expectedArticle) {
+            throw new RuntimeException('Artikel başka bir işlemde değişti. Sayfayı yenileyip tekrar kontrol edin.');
+        }
+        $derived = urun_article(['name'=>$old['name'], 'barcode'=>$old['barcode'], 'product_type'=>$old['product_type']]);
+        $stored = $article === '' || $article === $derived ? null : $article;
+        if ((string)($old['article'] ?? '') !== (string)($stored ?? '')) {
+            $before = ['article'=>urun_article($old), 'article_override'=>$old['article'] ?? null];
+            $pdo->prepare('UPDATE offer_products SET article=?,updated_at=? WHERE id=?')->execute([$stored, now(), $id]);
+            urun_audit($id, 'artikeli_guncellendi', $before, ['article'=>$stored ?? $derived, 'article_override'=>$stored]);
         }
         $pdo->commit();
     } catch (Throwable $e) {

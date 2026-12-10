@@ -85,6 +85,8 @@ function teklif_db_ensure(): void
         updated_at TEXT NOT NULL
     )");
     try { ensure_column($pdo, 'offer_products', 'barcode', 'TEXT'); } catch (Throwable $e) {}
+    // Existing cards keep deriving their article from the name until manually corrected.
+    ensure_column($pdo, 'offer_products', 'article', 'TEXT');
     // Explicit list price is separate from prices learned from customer documents.
     ensure_column($pdo, 'offer_products', 'list_unit_price', 'REAL');
     urun_fiyat_listesi_2026_import($pdo);
