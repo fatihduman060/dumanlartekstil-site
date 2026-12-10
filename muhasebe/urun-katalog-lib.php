@@ -160,6 +160,40 @@ function urun_base_price_update(int $id, string $raw, string $expected): void
     }
 }
 
+function urun_name_update(int $id, string $rawName, string $expectedName): void
+{
+    $name = trim($rawName);
+    if ($name === '' || mb_strlen($name) > 250 || preg_match('/[\x00-\x1F\x7F]/u', $name)) {
+        throw new RuntimeException('Geçerli bir ürün adı girin (en fazla 250 karakter).');
+    }
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $pdo->exec('UPDATE offer_products SET id=id WHERE id=-1');
+        $s = $pdo->prepare('SELECT * FROM offer_products WHERE id=? AND is_active=1');
+        $s->execute([$id]);
+        $old = $s->fetch();
+        if (!$old) throw new RuntimeException('Ürün bulunamadı.');
+        if ((string)$old['name'] !== $expectedName) {
+            throw new RuntimeException('Ürün adı başka bir işlemde değişti. Sayfayı yenileyip tekrar kontrol edin.');
+        }
+        if ((string)$old['name'] !== $name) {
+            $all = $pdo->query('SELECT id,name FROM offer_products')->fetchAll();
+            foreach ($all as $other) {
+                if ((int)$other['id'] !== $id && urun_norm((string)$other['name']) === urun_norm($name)) {
+                    throw new RuntimeException('Bu ürün adı başka bir kartta kayıtlı.');
+                }
+            }
+            $pdo->prepare('UPDATE offer_products SET name=?,updated_at=? WHERE id=?')->execute([$name, now(), $id]);
+            urun_audit($id, 'adi_guncellendi', ['name'=>$old['name']], ['name'=>$name]);
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
+
 function urun_deactivate(int $id): void
 {
     $pdo = db();
