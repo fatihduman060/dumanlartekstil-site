@@ -148,10 +148,10 @@ page_header('Depo Çıkış','depo_cikis');
     <?php if(!$monthlyDispatches): ?><tr><td colspan="3">Henüz çıkışı yapılmış fiş yok.</td></tr><?php endif; ?>
     <?php foreach($monthlyDispatches as $monthRow): ?>
      <?php $monthParts=explode('-',(string)$monthRow['month']); ?>
-     <tr><td><?php echo e(($monthNames[$monthParts[1]??'']??($monthParts[1]??'')) . ' ' . ($monthParts[0]??'')); ?></td><td><?php echo (int)$monthRow['dispatch_count']; ?></td><td><strong><?php echo e(money((float)$monthRow['total'])); ?> TL</strong></td></tr>
+     <tr><td><?php echo e(($monthNames[$monthParts[1]??'']??($monthParts[1]??'')) . ' ' . ($monthParts[0]??'')); ?></td><td><?php echo (int)$monthRow['dispatch_count']; ?></td><td><strong><?php echo e(money((float)$monthRow['total'])); ?></strong></td></tr>
     <?php endforeach; ?>
    </tbody>
-   <tfoot><tr><td>Genel toplam</td><td><?php echo $monthlyDispatchCount; ?></td><td><?php echo e(money($monthlyDispatchGrandTotal)); ?> TL</td></tr></tfoot>
+   <tfoot><tr><td>Genel toplam</td><td><?php echo $monthlyDispatchCount; ?></td><td><?php echo e(money($monthlyDispatchGrandTotal)); ?></td></tr></tfoot>
   </table></div>
  </section>
  <?php endif; ?>
