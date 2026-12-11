@@ -41,6 +41,20 @@ $listSql.=' WHERE '.implode(' AND ',$listWhere).' ORDER BY w.dispatch_date DESC,
 $s=db()->prepare($listSql);$s->execute($params);$list=$s->fetchAll();$items=$edit['items']??[];$rows=max(6,count($items)+2);
 $preparationPrintAt=db()->query('SELECT dispatch_id,printed_at FROM warehouse_dispatch_preparation_prints')->fetchAll(PDO::FETCH_KEY_PAIR);
 $multiLinkedMap=array_fill_keys(array_map('intval',db()->query('SELECT DISTINCT dispatch_id FROM dispatch_invoice_references')->fetchAll(PDO::FETCH_COLUMN)),true);
+$showMonthlyReport=is_fatih_user();
+$monthlyDispatches=[];
+$monthlyDispatchGrandTotal=0.0;
+$monthlyDispatchCount=0;
+$monthNames=['01'=>'Ocak','02'=>'Şubat','03'=>'Mart','04'=>'Nisan','05'=>'Mayıs','06'=>'Haziran','07'=>'Temmuz','08'=>'Ağustos','09'=>'Eylül','10'=>'Ekim','11'=>'Kasım','12'=>'Aralık'];
+if($showMonthlyReport){
+    $monthlyDispatches=db()->query("SELECT substr(dispatch_date,1,7) AS month, COUNT(*) AS dispatch_count, SUM(total) AS total
+        FROM warehouse_dispatches
+        WHERE processed=1 AND COALESCE(is_cancelled,0)=0
+        GROUP BY substr(dispatch_date,1,7)
+        ORDER BY month DESC")->fetchAll();
+    $monthlyDispatchGrandTotal=array_sum(array_map(static fn($row)=>(float)$row['total'],$monthlyDispatches));
+    $monthlyDispatchCount=array_sum(array_map(static fn($row)=>(int)$row['dispatch_count'],$monthlyDispatches));
+}
 $cariJson=json_encode($cariler,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
 page_header('Depo Çıkış','depo_cikis');
 ?>
@@ -49,6 +63,7 @@ page_header('Depo Çıkış','depo_cikis');
 </style>
 <style>.status.preparation{background:#fff0d5;color:#80531a}.wd textarea[name="note"]{font-size:16px;font-weight:850;color:#b42318}</style>
 <style>.wd-actions a.preparation-printed{background:#d1fae5;border-color:#6ee7b7;color:#065f46}</style>
+<style>.wd-monthly-report table{min-width:0}.wd-monthly-report th:last-child,.wd-monthly-report td:last-child{text-align:right}.wd-monthly-report tfoot td{font-weight:900;background:#f5f8f4}.wd-monthly-report p{color:#776f64;margin:4px 0 0}</style>
 <div class="wd" style="display:grid!important">
  <section class="wd-hero"><small>MAĞAZA / DEPO ÇIKIŞ</small><h2>Sipariş fişi hazırla</h2><p>Siparişleri hazırla, depo çıkışını tamamla ve fişleri yazdır.</p></section>
  <section class="wd-card">
@@ -123,6 +138,23 @@ page_header('Depo Çıkış','depo_cikis');
    </tbody>
   </table></div>
  </section>
+ <?php if($showMonthlyReport): ?>
+ <section class="wd-card wd-monthly-report" id="depo-aylik-rapor">
+  <h3>Aylık depo çıkış raporu</h3>
+  <p>Çıkışı yapılmış fişler, fiş tarihine göre toplanır. İptal edilenler dahil değildir.</p>
+  <div class="wd-table"><table>
+   <thead><tr><th>Ay</th><th>Fiş adedi</th><th>Toplam tutar</th></tr></thead>
+   <tbody>
+    <?php if(!$monthlyDispatches): ?><tr><td colspan="3">Henüz çıkışı yapılmış fiş yok.</td></tr><?php endif; ?>
+    <?php foreach($monthlyDispatches as $monthRow): ?>
+     <?php $monthParts=explode('-',(string)$monthRow['month']); ?>
+     <tr><td><?php echo e(($monthNames[$monthParts[1]??'']??($monthParts[1]??'')) . ' ' . ($monthParts[0]??'')); ?></td><td><?php echo (int)$monthRow['dispatch_count']; ?></td><td><strong><?php echo e(money((float)$monthRow['total'])); ?> TL</strong></td></tr>
+    <?php endforeach; ?>
+   </tbody>
+   <tfoot><tr><td>Genel toplam</td><td><?php echo $monthlyDispatchCount; ?></td><td><?php echo e(money($monthlyDispatchGrandTotal)); ?> TL</td></tr></tfoot>
+  </table></div>
+ </section>
+ <?php endif; ?>
 </div>
 <?php
 $shareIds=array_map('intval',array_column($list,'id'));
