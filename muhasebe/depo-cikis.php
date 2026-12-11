@@ -43,6 +43,7 @@ $preparationPrintAt=db()->query('SELECT dispatch_id,printed_at FROM warehouse_di
 $multiLinkedMap=array_fill_keys(array_map('intval',db()->query('SELECT DISTINCT dispatch_id FROM dispatch_invoice_references')->fetchAll(PDO::FETCH_COLUMN)),true);
 $showMonthlyReport=is_fatih_user();
 $monthlyDispatches=[];
+$monthlyCompanyDispatches=[];
 $monthlyDispatchGrandTotal=0.0;
 $monthlyDispatchCount=0;
 $monthNames=['01'=>'Ocak','02'=>'Şubat','03'=>'Mart','04'=>'Nisan','05'=>'Mayıs','06'=>'Haziran','07'=>'Temmuz','08'=>'Ağustos','09'=>'Eylül','10'=>'Ekim','11'=>'Kasım','12'=>'Aralık'];
@@ -54,6 +55,19 @@ if($showMonthlyReport){
         ORDER BY month DESC")->fetchAll();
     $monthlyDispatchGrandTotal=array_sum(array_map(static fn($row)=>(float)$row['total'],$monthlyDispatches));
     $monthlyDispatchCount=array_sum(array_map(static fn($row)=>(int)$row['dispatch_count'],$monthlyDispatches));
+    $companyRows=db()->query("SELECT substr(w.dispatch_date,1,7) AS month,
+            COALESCE(MAX(NULLIF(TRIM(c.name),'')),MIN(NULLIF(TRIM(w.customer_name),'')),'İsimsiz firma') AS company_name,
+            COUNT(*) AS dispatch_count, SUM(w.total) AS total
+        FROM warehouse_dispatches w
+        LEFT JOIN cariler c ON c.id=w.cari_id
+        WHERE w.processed=1 AND COALESCE(w.is_cancelled,0)=0
+        GROUP BY substr(w.dispatch_date,1,7),
+            CASE WHEN COALESCE(w.cari_id,0)>0 THEN 'c:'||w.cari_id
+                 ELSE 'n:'||UPPER(TRIM(w.customer_name)) END
+        ORDER BY month DESC,total DESC,company_name COLLATE NOCASE")->fetchAll();
+    foreach($companyRows as $companyRow){
+        $monthlyCompanyDispatches[(string)$companyRow['month']][]=$companyRow;
+    }
 }
 $cariJson=json_encode($cariler,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
 page_header('Depo Çıkış','depo_cikis');
@@ -63,7 +77,7 @@ page_header('Depo Çıkış','depo_cikis');
 </style>
 <style>.status.preparation{background:#fff0d5;color:#80531a}.wd textarea[name="note"]{font-size:16px;font-weight:850;color:#b42318}</style>
 <style>.wd-actions a.preparation-printed{background:#d1fae5;border-color:#6ee7b7;color:#065f46}</style>
-<style>.wd-monthly-report table{min-width:0}.wd-monthly-report th:last-child,.wd-monthly-report td:last-child{text-align:right}.wd-monthly-report tfoot td{font-weight:900;background:#f5f8f4}.wd-monthly-report p{color:#776f64;margin:4px 0 0}</style>
+<style>.wd-monthly-report table{min-width:0}.wd-monthly-report th:last-child,.wd-monthly-report td:last-child{text-align:right}.wd-monthly-report p{color:#776f64;margin:4px 0 12px}.wd-monthly-head,.wd-monthly-item summary,.wd-monthly-grand{display:grid;grid-template-columns:minmax(0,1fr) 110px 190px;gap:12px;align-items:center;padding:11px 14px}.wd-monthly-head{background:#16482e;color:#fff;border-radius:12px 12px 0 0;font-size:11px;font-weight:900}.wd-monthly-head span:last-child,.wd-monthly-item summary span:last-child,.wd-monthly-grand span:last-child{text-align:right}.wd-monthly-item{border:1px solid #e5dccf;border-top:0}.wd-monthly-item summary{cursor:pointer;list-style:none;font-weight:750}.wd-monthly-item summary::-webkit-details-marker{display:none}.wd-monthly-item summary:hover,.wd-monthly-item[open] summary{background:#f5f8f4}.wd-monthly-item summary:focus-visible{outline:2px solid #16482e;outline-offset:-2px}.wd-monthly-name:before{content:'▸';margin-right:8px;color:#16482e}.wd-monthly-item[open] .wd-monthly-name:before{content:'▾'}.wd-monthly-item .wd-table{margin:0 14px 14px}.wd-monthly-grand{border:1px solid #e5dccf;border-top:0;border-radius:0 0 12px 12px;background:#f5f8f4;font-weight:900}@media(max-width:600px){.wd-monthly-head,.wd-monthly-item summary,.wd-monthly-grand{grid-template-columns:minmax(0,1fr) 55px 125px;gap:6px;padding:10px 8px;font-size:12px}.wd-monthly-item .wd-table{margin:0 6px 8px}}</style>
 <div class="wd" style="display:grid!important">
  <section class="wd-hero"><small>MAĞAZA / DEPO ÇIKIŞ</small><h2>Sipariş fişi hazırla</h2><p>Siparişleri hazırla, depo çıkışını tamamla ve fişleri yazdır.</p></section>
  <section class="wd-card">
@@ -141,18 +155,26 @@ page_header('Depo Çıkış','depo_cikis');
  <?php if($showMonthlyReport): ?>
  <section class="wd-card wd-monthly-report" id="depo-aylik-rapor">
   <h3>Aylık depo çıkış raporu</h3>
-  <p>Çıkışı yapılmış fişler, fiş tarihine göre toplanır. İptal edilenler dahil değildir.</p>
-  <div class="wd-table"><table>
-   <thead><tr><th>Ay</th><th>Fiş adedi</th><th>Toplam tutar</th></tr></thead>
-   <tbody>
-    <?php if(!$monthlyDispatches): ?><tr><td colspan="3">Henüz çıkışı yapılmış fiş yok.</td></tr><?php endif; ?>
-    <?php foreach($monthlyDispatches as $monthRow): ?>
-     <?php $monthParts=explode('-',(string)$monthRow['month']); ?>
-     <tr><td><?php echo e(($monthNames[$monthParts[1]??'']??($monthParts[1]??'')) . ' ' . ($monthParts[0]??'')); ?></td><td><?php echo (int)$monthRow['dispatch_count']; ?></td><td><strong><?php echo e(money((float)$monthRow['total'])); ?></strong></td></tr>
-    <?php endforeach; ?>
-   </tbody>
-   <tfoot><tr><td>Genel toplam</td><td><?php echo $monthlyDispatchCount; ?></td><td><?php echo e(money($monthlyDispatchGrandTotal)); ?></td></tr></tfoot>
-  </table></div>
+  <p>Bir aya tıklayarak firmalara giden tutarları görebilirsin. Çıkışı yapılmış fişler, fiş tarihine göre toplanır; iptal edilenler dahil değildir.</p>
+  <?php if(!$monthlyDispatches): ?><p>Henüz çıkışı yapılmış fiş yok.</p><?php endif; ?>
+  <?php if($monthlyDispatches): ?>
+   <div class="wd-monthly-head"><span>AY</span><span>FİŞ ADEDİ</span><span>TOPLAM TUTAR</span></div>
+   <?php foreach($monthlyDispatches as $monthRow): ?>
+    <?php $monthParts=explode('-',(string)$monthRow['month']);$companiesForMonth=$monthlyCompanyDispatches[(string)$monthRow['month']]??[]; ?>
+    <details class="wd-monthly-item">
+     <summary><span class="wd-monthly-name"><?php echo e(($monthNames[$monthParts[1]??'']??($monthParts[1]??'')) . ' ' . ($monthParts[0]??'')); ?></span><span><?php echo (int)$monthRow['dispatch_count']; ?></span><span><?php echo e(money((float)$monthRow['total'])); ?></span></summary>
+     <div class="wd-table"><table>
+      <thead><tr><th>Firma / Müşteri</th><th>Fiş adedi</th><th>Toplam tutar</th></tr></thead>
+      <tbody>
+       <?php foreach($companiesForMonth as $companyRow): ?>
+        <tr><td><?php echo e($companyRow['company_name']); ?></td><td><?php echo (int)$companyRow['dispatch_count']; ?></td><td><?php echo e(money((float)$companyRow['total'])); ?></td></tr>
+       <?php endforeach; ?>
+      </tbody>
+     </table></div>
+    </details>
+   <?php endforeach; ?>
+   <div class="wd-monthly-grand"><span>Genel toplam</span><span><?php echo $monthlyDispatchCount; ?></span><span><?php echo e(money($monthlyDispatchGrandTotal)); ?></span></div>
+  <?php endif; ?>
  </section>
  <?php endif; ?>
 </div>
