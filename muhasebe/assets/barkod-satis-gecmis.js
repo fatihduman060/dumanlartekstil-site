@@ -466,3 +466,4 @@
   loadCashLeft();
   setInterval(function(){if(view==='live_carts'&&!loading&&!document.hidden)load();else refreshAbandoned();},3000);
 })();
+/* havale-summary-build-20261216-1 */
