@@ -430,7 +430,7 @@ try {
     $rawItems = json_decode((string)($_POST['items_json'] ?? ''), true);
     if (!is_array($rawItems) || !$rawItems) throw new RuntimeException('Sepette ürün bulunmuyor.');
     $paymentMethod = trim((string)($_POST['payment_method'] ?? 'cash'));
-    if (!in_array($paymentMethod, ['cash','card','credit','mixed'], true)) throw new RuntimeException('Ödeme şekli geçersiz.');
+    if (!in_array($paymentMethod, ['cash','card','credit','mixed','transfer'], true)) throw new RuntimeException('Ödeme şekli geçersiz.');
     $sourceToken = trim((string)($_POST['source_token'] ?? ''));
     if ($sourceToken !== '' && !preg_match('/^[a-zA-Z0-9-]{20,100}$/D', $sourceToken)) throw new RuntimeException('Satış işlem kimliği geçersiz.');
     $personId = (int)($_POST['person_id'] ?? 0);
@@ -495,7 +495,7 @@ try {
         $cashAmount = 0.0;
         $cardAmount = 0.0;
         $creditAmount = 0.0;
-        if ($paymentMethod === 'cash') {
+        if ($paymentMethod === 'cash' || $paymentMethod === 'transfer') {
             $cashAmount = $grandTotal;
         } elseif ($paymentMethod === 'card') {
             $cardAmount = $grandTotal;
