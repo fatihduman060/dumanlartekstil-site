@@ -85,13 +85,14 @@
     if(method==='card') return 'Kredi Kartı';
     if(method==='mixed') return 'Nakit + Kredi Kartı';
     if(method==='credit') return 'Veresiye';
+    if(method==='transfer') return 'Havale';
     return method||'-';
   }
   function paymentAmounts(sale){
     var grand=Number(sale&&sale.grand_total||0);
     var cash=Number(sale&&sale.cash_amount||0),card=Number(sale&&sale.card_amount||0),credit=Number(sale&&sale.credit_amount||0);
     if(cash+card+credit<=0.004&&grand>0){
-      if(sale.payment_method==='cash')cash=grand;
+      if(sale.payment_method==='cash'||sale.payment_method==='transfer')cash=grand;
       else if(sale.payment_method==='card')card=grand;
       else if(sale.payment_method==='credit')credit=grand;
     }
