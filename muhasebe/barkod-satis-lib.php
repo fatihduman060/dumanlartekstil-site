@@ -489,7 +489,7 @@ function pos_sale_payment_amounts(array $sale): array
 
     if ($storedTotal <= 0.004 && $grandTotal > 0) {
         $method = (string)($sale['payment_method'] ?? '');
-        if ($method === 'cash') $cash = $grandTotal;
+        if ($method === 'cash' || $method === 'transfer') $cash = $grandTotal;
         elseif ($method === 'card') $card = $grandTotal;
         elseif ($method === 'credit') $credit = $grandTotal;
     }
