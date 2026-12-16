@@ -6,7 +6,7 @@ $id = (int)($_GET['id'] ?? 0);
 $sale = pos_sale($id);
 if (!$sale) { http_response_code(404); exit('Fiş bulunamadı.'); }
 $isExchange = (string)($sale['sale_type'] ?? 'sale') === 'exchange';
-$paymentLabels = ['cash'=>'Nakit','card'=>'Kredi Kartı','mixed'=>'Nakit + Kredi Kartı','credit'=>'Veresiye','none'=>'Fark yok'];
+$paymentLabels = ['cash'=>'Nakit','card'=>'Kredi Kartı','mixed'=>'Nakit + Kredi Kartı','credit'=>'Veresiye','transfer'=>'Havale','none'=>'Fark yok'];
 $paymentAmounts = pos_sale_payment_amounts($sale);
 $autoPrint = (string)($_GET['print'] ?? '') === '1';
 $returnedTotal = 0.0;
