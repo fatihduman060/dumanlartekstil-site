@@ -86,6 +86,7 @@ page_header('Barkodlu Satış', 'barkod_satis');
         <label><input type="radio" name="pos_payment" value="card" /><span>💳 Kredi Kartı</span></label>
         <label><input type="radio" name="pos_payment" value="mixed" /><span>💵 + 💳 Nakit + Kredi Kartı</span></label>
         <label><input type="radio" name="pos_payment" value="credit" /><span>🧾 Veresiye</span></label>
+        <label><input type="radio" name="pos_payment" value="transfer" /><span>🏦 Havale</span></label>
       </fieldset>
       <div class="pos-split-payment" data-pos-split-wrap hidden>
         <strong>Bölünmüş ödeme</strong>
