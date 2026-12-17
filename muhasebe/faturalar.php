@@ -312,8 +312,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             if (isset($_POST['related_dispatch_id'])) satis_bag_set($id,(int)$_POST['related_dispatch_id'],!empty($_POST['confirm_date_difference']),(string)($_POST['link_reason']??''));
             $saved = fatura_getir($id);
-            if (!satis_bag_get('invoice',$id) && $saved && !empty($saved['cari_movement_id']) && fatura_hareket_acik_mi((int)$saved['cari_movement_id'])) {
-                fatura_hareket_guncelle((int)$saved['cari_movement_id'], $saved);
+            if ($saved && !empty($saved['cari_movement_id']) && fatura_hareket_acik_mi((int)$saved['cari_movement_id'])) {
+                if (satis_bag_get('invoice',$id)) satis_bag_sync_invoice_due_date($id);
+                else fatura_hareket_guncelle((int)$saved['cari_movement_id'], $saved);
             }
             log_action('Fatura güncellendi', ($invoiceNo ?: '#' . $id) . ' ' . fatura_para($totalAmount, $currency));
             stok_fatura_senkronla($id, $direction, $invoiceDate, $stockLines, false);

@@ -45,11 +45,12 @@ function satis_bag_ensure(): void
         BEGIN SELECT RAISE(ABORT, 'Önce sevk fişindeki çoklu fatura bağlantısını kaldırın.'); END");
     ensure_column($pdo, 'movements', 'currency', "TEXT NOT NULL DEFAULT 'TL'");
     // Guards also cover legacy quick-edit endpoints and concurrent stale requests.
-    foreach (['invoices'=>['invoice_id', ['cari_id','direction','invoice_date','due_date','subtotal','vat_amount','total_amount','currency']],
+    foreach (['invoices'=>['invoice_id', ['cari_id','direction','invoice_date','subtotal','vat_amount','total_amount','currency']],
               'warehouse_dispatches'=>['dispatch_id', ['cari_id','dispatch_date','total','currency']]] as $table=>$spec) {
         $changes = [];
         foreach ($spec[1] as $column) $changes[] = 'NEW.'.$column.' IS NOT OLD.'.$column;
-        $pdo->exec("CREATE TRIGGER IF NOT EXISTS sale_link_guard_".$table." BEFORE UPDATE ON ".$table."
+        $triggerName = 'sale_link_guard_'.$table.($table === 'invoices' ? '_v2' : '');
+        $pdo->exec("CREATE TRIGGER IF NOT EXISTS ".$triggerName." BEFORE UPDATE ON ".$table."
             WHEN EXISTS(SELECT 1 FROM sale_document_links WHERE ".$spec[0]."=OLD.id)
             AND (".implode(' OR ', $changes)." OR NEW.is_cancelled IS NOT OLD.is_cancelled)
             BEGIN SELECT RAISE(ABORT, 'Bağlı belgede cari, tarih, tutar, para birimi veya iptal değişikliği için önce bağlantıyı kaldırın.'); END");
@@ -57,12 +58,20 @@ function satis_bag_ensure(): void
             WHEN EXISTS(SELECT 1 FROM sale_document_links WHERE ".$spec[0]."=OLD.id)
             BEGIN SELECT RAISE(ABORT, 'Bağlı belge silinemez.'); END");
     }
-    $pdo->exec("CREATE TRIGGER IF NOT EXISTS sale_link_guard_movement BEFORE UPDATE ON movements
+    $pdo->exec("CREATE TRIGGER IF NOT EXISTS sale_link_guard_movement_v2 BEFORE UPDATE ON movements
         WHEN EXISTS(SELECT 1 FROM sale_document_links l JOIN invoices i ON i.id=l.invoice_id WHERE i.cari_movement_id=OLD.id)
         AND (NEW.cari_id IS NOT OLD.cari_id OR NEW.amount IS NOT OLD.amount OR NEW.currency IS NOT OLD.currency
              OR NEW.movement_type IS NOT OLD.movement_type OR NEW.movement_date IS NOT OLD.movement_date
-             OR NEW.due_date IS NOT OLD.due_date OR NEW.account_id IS NOT OLD.account_id)
+             OR (NEW.due_date IS NOT OLD.due_date AND NEW.due_date IS NOT
+                 (SELECT i.due_date FROM sale_document_links l JOIN invoices i ON i.id=l.invoice_id
+                  WHERE i.cari_movement_id=OLD.id LIMIT 1))
+             OR NEW.account_id IS NOT OLD.account_id)
         BEGIN SELECT RAISE(ABORT, 'Ortak cari hareketinin finansal bilgileri değiştirilemez; önce belge bağlantısını kaldırın.'); END");
+    // Versioned guards are installed before the old guards are removed, so an existing
+    // database never runs without protection during this schema upgrade.
+    $oldGuards = $pdo->query("SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('sale_link_guard_invoices','sale_link_guard_movement')")
+        ->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($oldGuards as $oldGuard) $pdo->exec('DROP TRIGGER IF EXISTS '.$oldGuard);
 }
 
 function satis_bag_get(string $side, int $id): ?array
@@ -294,6 +303,27 @@ function satis_bag_share(array $link, int $mid): void
         ->execute([$mid,now(),$link['dispatch_id']]);
 }
 
+function satis_bag_sync_invoice_due_date(int $invoiceId): void
+{
+    if (!db()->inTransaction()) throw new RuntimeException('Ortak vade tarihi işlem içinde güncellenmelidir.');
+    $link = satis_bag_get('invoice', $invoiceId);
+    if (!$link) return;
+    $invoice = satis_bag_row('invoices', $invoiceId);
+    $dispatch = satis_bag_row('warehouse_dispatches', (int)$link['dispatch_id']);
+    $movementId = satis_bag_movement($invoice, $dispatch);
+    if (!$movementId) return;
+    $movement = satis_bag_row('movements', $movementId);
+    $oldDueDate = $movement['due_date'] ?: null;
+    $newDueDate = $invoice['due_date'] ?: null;
+    if ($oldDueDate === $newDueDate) return;
+    db()->prepare('UPDATE movements SET due_date=?, updated_at=? WHERE id=?')
+        ->execute([$newDueDate, now(), $movementId]);
+    satis_bag_audit('vade_tarihi_guncellendi',
+        array_merge($link, ['due_date'=>$oldDueDate]),
+        array_merge($link, ['due_date'=>$newDueDate]),
+        'Fatura vadesi ortak cari hareketine aktarıldı.');
+}
+
 // Caller owns the transaction; acquire SQLite's write lock BEFORE reading either record.
 function satis_bag_lock(): void
 {
@@ -366,7 +396,10 @@ function satis_bag_set(int $invoiceId, int $dispatchId, bool $dateConfirmed, str
         db()->prepare('INSERT INTO sale_document_links(invoice_id,dispatch_id,movement_source,created_by,created_at) VALUES(?,?,?,?,?)')
             ->execute([$invoiceId,$dispatchId,$source,current_user()['id']??null,now()]);
         $new = satis_bag_get('invoice',$invoiceId);
-        if ($mid) satis_bag_share($new,$mid);
+        if ($mid) {
+            satis_bag_share($new,$mid);
+            satis_bag_sync_invoice_due_date($invoiceId);
+        }
     }
     satis_bag_audit($old ? ($new?'yeniden_baglandi':'bag_kaldirildi') : 'baglandi',$old,$new,$reason);
 }
@@ -379,7 +412,10 @@ function satis_bag_before_post(string $side, int $id): int
     $i = satis_bag_row('invoices',(int)$link['invoice_id']); $d = satis_bag_row('warehouse_dispatches',(int)$link['dispatch_id']);
     satis_bag_validate($i,$d,true);
     $mid = satis_bag_movement($i,$d);
-    if ($mid) satis_bag_share($link,$mid);
+    if ($mid) {
+        satis_bag_share($link,$mid);
+        satis_bag_sync_invoice_due_date((int)$link['invoice_id']);
+    }
     return $mid;
 }
 
@@ -394,6 +430,7 @@ function satis_bag_after_post(string $side, int $id, int $mid): void
     satis_bag_align_invoice_date($i,$d,$mid);
     db()->prepare('UPDATE sale_document_links SET movement_source=? WHERE invoice_id=?')->execute([$side,$link['invoice_id']]);
     satis_bag_share($link,$mid);
+    satis_bag_sync_invoice_due_date((int)$link['invoice_id']);
     satis_bag_audit('ortak_cari_hareketi',$before,array_merge($link,['movement_source'=>$side,'cari_movement_id'=>$mid]),'İki belge aynı aktif cari hareketine bağlandı.');
 }
 
