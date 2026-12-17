@@ -50,10 +50,11 @@ $monthlyDispatchGrandTotal=0.0;
 $monthlyDispatchCount=0;
 $monthNames=['01'=>'Ocak','02'=>'Şubat','03'=>'Mart','04'=>'Nisan','05'=>'Mayıs','06'=>'Haziran','07'=>'Temmuz','08'=>'Ağustos','09'=>'Eylül','10'=>'Ekim','11'=>'Kasım','12'=>'Aralık'];
 if($showDispatchReports){
-    $monthlyDispatches=db()->query("SELECT substr(dispatch_date,1,7) AS month, COUNT(*) AS dispatch_count, SUM(total) AS total
-        FROM warehouse_dispatches
-        WHERE processed=1 AND COALESCE(is_cancelled,0)=0
-        GROUP BY substr(dispatch_date,1,7)
+    $reportFilter=depo_cikis_report_filter_sql();
+    $monthlyDispatches=db()->query("SELECT substr(w.dispatch_date,1,7) AS month, COUNT(*) AS dispatch_count, SUM(w.total) AS total
+        FROM warehouse_dispatches w
+        WHERE $reportFilter
+        GROUP BY substr(w.dispatch_date,1,7)
         ORDER BY month DESC")->fetchAll();
     $monthlyDispatchGrandTotal=array_sum(array_map(static fn($row)=>(float)$row['total'],$monthlyDispatches));
     $monthlyDispatchCount=array_sum(array_map(static fn($row)=>(int)$row['dispatch_count'],$monthlyDispatches));
@@ -68,7 +69,7 @@ if($showDispatchReports){
             COUNT(*) AS dispatch_count, SUM(w.total) AS total
         FROM warehouse_dispatches w
         LEFT JOIN cariler c ON c.id=w.cari_id
-        WHERE w.processed=1 AND COALESCE(w.is_cancelled,0)=0
+        WHERE $reportFilter
         GROUP BY substr(w.dispatch_date,1,7),
             CASE WHEN COALESCE(w.cari_id,0)>0 THEN 'c:'||w.cari_id
                  ELSE 'n:'||UPPER(TRIM(w.customer_name)) END
@@ -81,7 +82,7 @@ if($showDispatchReports){
             COUNT(*) AS dispatch_count, SUM(w.total) AS total
         FROM warehouse_dispatches w
         LEFT JOIN cariler c ON c.id=w.cari_id
-        WHERE w.processed=1 AND COALESCE(w.is_cancelled,0)=0
+        WHERE $reportFilter
         GROUP BY substr(w.dispatch_date,1,4),
             CASE WHEN COALESCE(w.cari_id,0)>0 THEN 'c:'||w.cari_id
                  ELSE 'n:'||UPPER(TRIM(w.customer_name)) END
@@ -176,8 +177,8 @@ page_header('Depo Çıkış','depo_cikis');
  <?php if($showDispatchReports): ?>
  <section class="wd-card wd-monthly-report" id="depo-aylik-rapor">
   <h3>Aylık depo çıkış raporu</h3>
-  <p>Bir aya tıklayarak firmalara giden tutarları görebilirsin. Firmalar tutara göre büyükten küçüğe sıralanır. Çıkışı yapılmış fişler, fiş tarihine göre toplanır; iptal edilenler dahil değildir.</p>
-  <?php if(!$monthlyDispatches): ?><p>Henüz çıkışı yapılmış fiş yok.</p><?php endif; ?>
+  <p>Bir aya tıklayarak firmalara giden tutarları görebilirsin. Firmalar tutara göre büyükten küçüğe sıralanır. Çıkışı yapılmış veya aktif giden faturaya bağlanmış fişler, fiş tarihine göre bir kez toplanır; iptal edilenler dahil değildir.</p>
+  <?php if(!$monthlyDispatches): ?><p>Henüz rapora girecek fiş yok.</p><?php endif; ?>
   <?php if($monthlyDispatches): ?>
    <div class="wd-monthly-head"><span>AY</span><span>FİŞ ADEDİ</span><span>TOPLAM TUTAR</span></div>
    <?php foreach($monthlyDispatches as $monthRow): ?>
@@ -199,8 +200,8 @@ page_header('Depo Çıkış','depo_cikis');
  </section>
  <section class="wd-card wd-monthly-report wd-yearly-report" id="depo-yillik-rapor">
   <h3>Firmaların yıllık depo çıkış toplamları</h3>
-  <p>Yıllık tutarlar fiş tarihine göre hesaplanır. Firmalar en yüksek tutardan başlayarak sıralanır.</p>
-  <?php if(!$yearlyDispatches): ?><p>Henüz çıkışı yapılmış fiş yok.</p><?php endif; ?>
+  <p>Yıllık tutarlar çıkışı yapılmış veya aktif giden faturaya bağlanmış fişlerin tarihine göre hesaplanır. Firmalar en yüksek tutardan başlayarak sıralanır.</p>
+  <?php if(!$yearlyDispatches): ?><p>Henüz rapora girecek fiş yok.</p><?php endif; ?>
   <?php if($yearlyDispatches): ?>
    <div class="wd-monthly-head"><span>YIL</span><span>FİŞ ADEDİ</span><span>TOPLAM TUTAR</span></div>
    <?php foreach(array_values($yearlyDispatches) as $yearIndex=>$yearRow): ?>

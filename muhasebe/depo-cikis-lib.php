@@ -2,6 +2,7 @@
 require_once __DIR__ . '/teklif-db.php';
 require_once __DIR__ . '/satis-belge-bag-lib.php';
 require_once __DIR__ . '/depo-cikis-magaza-fatura-lib.php';
+require_once __DIR__ . '/depo-cikis-report-lib.php';
 
 function depo_cikis_table_has_column(PDO $pdo, string $table, string $column): bool
 {
