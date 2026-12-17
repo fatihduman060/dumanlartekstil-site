@@ -52,6 +52,13 @@ try {
     }
 } catch (Throwable $e) {}
 
+try {
+    $stmt = db()->prepare('SELECT id FROM invoices WHERE cari_movement_id=? AND COALESCE(is_cancelled,0)=0 ORDER BY id DESC LIMIT 1');
+    $stmt->execute([$movementId]);
+    $invoiceId = (int)($stmt->fetchColumn() ?: 0);
+    if ($invoiceId > 0) redirect('faturalar.php?edit=' . $invoiceId);
+} catch (Throwable $e) {}
+
 // Kaynak belge bulunamazsa manuel hareket düzenleme ekranına dön.
 // manual=1 işareti .htaccess yönlendirme döngüsünü engeller.
 redirect('hareketler.php?edit=' . $movementId . ($cariId > 0 ? '&cari_id=' . $cariId : '') . '&manual=1');
