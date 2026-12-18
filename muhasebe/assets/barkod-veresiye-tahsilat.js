@@ -65,6 +65,12 @@
   }
 
   root.addEventListener('pos:credit-collection-open',openModal);
+  root.querySelectorAll('[data-credit-collection-open]').forEach(function(button){
+    button.addEventListener('click',function(event){
+      event.preventDefault();
+      openModal();
+    });
+  });
   if(closeButton) closeButton.addEventListener('click',closeModal);
   modal.addEventListener('click',function(event){if(event.target===modal) closeModal();});
   document.addEventListener('keydown',function(event){
