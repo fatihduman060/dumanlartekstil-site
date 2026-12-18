@@ -43,7 +43,7 @@ page_header('Barkodlu Satış', 'barkod_satis');
   </div>
   <section class="pos-main panel-card">
     <div class="pos-title-row">
-      <div><span class="pos-kicker">MAĞAZA KASASI</span><div class="pos-heading-line"><h2>Yeni Satış</h2><a class="btn btn-secondary pos-new-sale" href="barkod-satis.php?new=1" target="_blank" rel="noopener" aria-label="Yeni satışı yeni sekmede aç">+ Yeni Satış</a><button type="button" class="btn btn-secondary pos-price-check-open" data-price-check-open>₺ Fiyat Bak</button><a class="btn btn-secondary" href="barkod-degisim.php">⇄ Değişim</a><a class="btn btn-secondary pos-product-entry-button" href="barkod-urunler.php">+ Yeni Ürün Ekle</a><a class="btn btn-secondary pos-product-stock-button" href="barkod-urunler.php#stokta-urunler">Stoktaki Ürünler</a></div><p>Barkodu okut veya ürün adından herhangi bir kelimeyi yaz. Son ürünü artırmak için örneğin +3 yazman yeterli.</p></div>
+      <div><span class="pos-kicker">MAĞAZA KASASI</span><div class="pos-heading-line"><h2>Yeni Satış</h2><a class="btn btn-secondary pos-new-sale" href="barkod-satis.php?new=1" target="_blank" rel="noopener" aria-label="Yeni satışı yeni sekmede aç">+ Yeni Satış</a><button type="button" class="btn btn-secondary pos-price-check-open" data-price-check-open>₺ Fiyat Bak</button><a class="btn btn-secondary" href="barkod-degisim.php">⇄ Değişim</a><a class="btn btn-secondary pos-product-entry-button" href="barkod-urunler.php">+ Yeni Ürün Ekle</a><a class="btn btn-secondary pos-product-stock-button" href="barkod-urunler.php#stokta-urunler">Stoktaki Ürünler</a><button type="button" class="btn btn-secondary pos-credit-collection-open" data-credit-collection-open>💰 Veresiye Tahsilatı</button></div><p>Barkodu okut veya ürün adından herhangi bir kelimeyi yaz. Son ürünü artırmak için örneğin +3 yazman yeterli.</p></div>
       <div class="pos-clock"><strong data-pos-clock>--:--</strong><span><?php echo e(tr_date(date('Y-m-d'))); ?></span></div>
     </div>
     <div class="pos-scan-row">
@@ -166,6 +166,6 @@ page_header('Barkodlu Satış', 'barkod_satis');
 <script src="assets/barkod-veresiye-yeni-kisi.js?v=1"></script>
 <script src="assets/barkod-cuma-hizli-satis.js?v=2"></script>
 <script src="assets/barkod-satis-gecmis.js?v=25"></script>
-<script src="assets/barkod-veresiye-tahsilat.js?v=1"></script>
+<script src="assets/barkod-veresiye-tahsilat.js?v=2"></script>
 <script src="assets/barkod-pos-hizli.js?v=4"></script>
 <?php page_footer(); ?>
