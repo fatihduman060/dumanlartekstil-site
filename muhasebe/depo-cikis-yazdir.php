@@ -73,14 +73,15 @@ $editUrl = 'depo-cikis.php?edit='.(int)$row['id'];
 .balance-note{font-size:2.3mm;line-height:1.3;margin:1.5mm 0 0;color:#465268}
 @media print{
   html,body{height:auto!important;overflow:visible!important}
-  .page{display:block;height:auto!important;min-height:296mm;overflow:visible!important}
+  .page{display:flex!important;flex-direction:column;height:auto!important;min-height:296mm;overflow:visible!important}
+  .header,.contact,.content{flex-shrink:0}
   .content{padding-bottom:3mm!important}
   .items .empty-row{display:none}
   .balance-summary{margin-top:2mm;padding:1mm 2.5mm}
   .balance-row{padding:.7mm 0}
   .balance-note{margin-top:.8mm}
   .note{margin-top:2.5mm}
-  .bottom{position:relative;height:29mm!important;background:linear-gradient(to bottom,var(--navy) 0,var(--navy) 23mm,#efc36d 23mm,#f9e4aa 26mm,#efc36d 29mm)!important;break-inside:avoid;page-break-inside:avoid}
+  .bottom{position:relative;margin-top:auto!important;height:29mm!important;background:linear-gradient(to bottom,var(--navy) 0,var(--navy) 23mm,#efc36d 23mm,#f9e4aa 26mm,#efc36d 29mm)!important;break-inside:avoid;page-break-inside:avoid}
   .bottom:after{height:6mm!important;font-size:2.8mm!important}
   .features{height:23mm!important;padding:2.5mm 9mm!important}
   .feature{height:17mm}
