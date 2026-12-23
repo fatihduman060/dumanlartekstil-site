@@ -37,7 +37,7 @@ function fatura_masraf_fisi_payload(string $period): array
         'categories' => $categories,
         'summary' => masraf_fisi_ozeti($period),
         'items' => $rows,
-        // Silme gibi yönetici işlemleri mevcut yazma yetkisinde kalır.
+        // Düzenleme ve silme mevcut yazma yetkisinde kalır.
         'can_write' => can_write(),
         'can_add' => fatura_masraf_fisi_ekleyebilir(),
         'csrf_token' => csrf_token(),
@@ -66,9 +66,19 @@ try {
             db()->prepare('DELETE FROM expense_receipts WHERE id=?')->execute([$id]);
             log_action('Masraf fişi silindi', '#' . $id);
             audit_action('masraf_fisi', $id, 'silindi', $old, null, (string)($old['vendor'] ?? 'Masraf fişi'));
-        } else {
-            if (!fatura_masraf_fisi_ekleyebilir()) {
-                throw new RuntimeException('Masraf fişi ekleme yetkiniz yok.');
+        } elseif ($action === 'save' || $action === 'edit') {
+            if ($action === 'edit' ? !can_write() : !fatura_masraf_fisi_ekleyebilir()) {
+                throw new RuntimeException('Masraf fişini kaydetme yetkiniz yok.');
+            }
+
+            $old = null;
+            $id = (int)($_POST['id'] ?? 0);
+            if ($action === 'edit') {
+                if ($id <= 0) throw new RuntimeException('Masraf fişi seçimi geçersiz.');
+                $stmt = db()->prepare('SELECT * FROM expense_receipts WHERE id=?');
+                $stmt->execute([$id]);
+                $old = $stmt->fetch();
+                if (!$old) throw new RuntimeException('Masraf fişi bulunamadı.');
             }
 
             $receiptDate = trim((string)($_POST['receipt_date'] ?? date('Y-m-d')));
@@ -79,7 +89,8 @@ try {
             $include = isset($_POST['include_in_vat']) && (string)$_POST['include_in_vat'] !== '0' ? 1 : 0;
             $note = trim((string)($_POST['note'] ?? ''));
 
-            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $receiptDate) || strtotime($receiptDate) === false) {
+            if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $receiptDate, $dateParts)
+                || !checkdate((int)($dateParts[2] ?? 0), (int)($dateParts[3] ?? 0), (int)($dateParts[1] ?? 0))) {
                 throw new RuntimeException('Fiş tarihini kontrol etmelisin.');
             }
             if ($total <= 0) throw new RuntimeException('Fiş toplamı sıfırdan büyük olmalı.');
@@ -90,23 +101,35 @@ try {
             $vat = round($total - $subtotal, 2);
             $userId = current_user()['id'] ?? null;
 
-            db()->prepare('INSERT INTO expense_receipts
-                (receipt_date, vendor, category, total_amount, vat_rate, subtotal, vat_amount, include_in_vat, note, created_by, created_at, updated_by, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-                ->execute([$receiptDate, $vendor, $category, $total, $rate, $subtotal, $vat, $include, $note, $userId, now(), $userId, now()]);
-            $id = (int)db()->lastInsertId();
-            log_action('Masraf fişi eklendi', ($vendor !== '' ? $vendor : '#' . $id) . ' · ' . number_format($total, 2, ',', '.') . ' TL');
-            audit_action('masraf_fisi', $id, 'eklendi', null, [
-                'receipt_date'=>$receiptDate,
-                'vendor'=>$vendor,
-                'category'=>$category,
-                'total_amount'=>$total,
-                'vat_rate'=>$rate,
-                'subtotal'=>$subtotal,
-                'vat_amount'=>$vat,
-                'include_in_vat'=>$include,
-                'note'=>$note,
-            ], $vendor !== '' ? $vendor : 'Masraf fişi #' . $id);
+            if ($action === 'edit') {
+                db()->prepare('UPDATE expense_receipts SET receipt_date=?, vendor=?, category=?, total_amount=?, vat_rate=?, subtotal=?, vat_amount=?, include_in_vat=?, note=?, updated_by=?, updated_at=? WHERE id=?')
+                    ->execute([$receiptDate, $vendor, $category, $total, $rate, $subtotal, $vat, $include, $note, $userId, now(), $id]);
+                $stmt = db()->prepare('SELECT * FROM expense_receipts WHERE id=?');
+                $stmt->execute([$id]);
+                $updated = $stmt->fetch();
+                log_action('Masraf fişi düzenlendi', '#' . $id . ' · ' . number_format($total, 2, ',', '.') . ' TL');
+                audit_action('masraf_fisi', $id, 'guncellendi', $old, $updated, $vendor !== '' ? $vendor : 'Masraf fişi #' . $id);
+            } else {
+                db()->prepare('INSERT INTO expense_receipts
+                    (receipt_date, vendor, category, total_amount, vat_rate, subtotal, vat_amount, include_in_vat, note, created_by, created_at, updated_by, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+                    ->execute([$receiptDate, $vendor, $category, $total, $rate, $subtotal, $vat, $include, $note, $userId, now(), $userId, now()]);
+                $id = (int)db()->lastInsertId();
+                log_action('Masraf fişi eklendi', ($vendor !== '' ? $vendor : '#' . $id) . ' · ' . number_format($total, 2, ',', '.') . ' TL');
+                audit_action('masraf_fisi', $id, 'eklendi', null, [
+                    'receipt_date'=>$receiptDate,
+                    'vendor'=>$vendor,
+                    'category'=>$category,
+                    'total_amount'=>$total,
+                    'vat_rate'=>$rate,
+                    'subtotal'=>$subtotal,
+                    'vat_amount'=>$vat,
+                    'include_in_vat'=>$include,
+                    'note'=>$note,
+                ], $vendor !== '' ? $vendor : 'Masraf fişi #' . $id);
+            }
+        } else {
+            throw new RuntimeException('Geçersiz masraf fişi işlemi.');
         }
     }
 
