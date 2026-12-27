@@ -105,7 +105,7 @@ function pv_daily_sync($date, $type, $paymentMethod, $delta)
 function pv_person($id)
 {
     $stmt = db()->prepare("SELECT p.*, COALESCE(SUM(CASE WHEN e.is_cancelled=0 AND e.entry_type='debt' THEN e.amount WHEN e.is_cancelled=0 AND e.entry_type IN ('payment','return') THEN -e.amount ELSE 0 END),0) AS balance
-        FROM store_credit_people p LEFT JOIN store_credit_entries e ON e.person_id=p.id WHERE p.id=? GROUP BY p.id LIMIT 1");
+        FROM store_credit_people p LEFT JOIN store_credit_entries e ON e.person_id=p.id WHERE p.id=? AND p.is_active=1 GROUP BY p.id LIMIT 1");
     $stmt->execute([(int)$id]);
     return $stmt->fetch() ?: null;
 }
@@ -186,6 +186,125 @@ function pv_pos_sale_entry_map(array $entryIds): array
         $map[(int)$row['credit_entry_id']] = (int)$row['id'];
     }
     return $map;
+}
+
+function pv_account_admin(): bool
+{
+    $user = current_user();
+    if (!$user || !can_manage_store_sales()) return false;
+    return in_array(magaza_kullanici_anahtari($user['username'] ?? ''), ['fatih','fatihduman','fatihduman060'], true);
+}
+
+function pv_account_search_key($name): string
+{
+    return str_replace(["ı", "\u{0307}"], ["i", ""], pv_normalize_name($name));
+}
+
+function pv_account_snapshot(PDO $pdo, int $personId): array
+{
+    $stmt = $pdo->prepare('SELECT id,entry_type,amount,entry_date,is_cancelled FROM store_credit_entries WHERE person_id=? ORDER BY id');
+    $stmt->execute([$personId]);
+    $entries = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    $stmt = $pdo->prepare("SELECT s.id,s.receipt_no,s.customer_name,s.credit_person_id,s.credit_entry_id,e.person_id AS entry_person_id
+        FROM pos_sales s LEFT JOIN store_credit_entries e ON e.id=s.credit_entry_id
+        WHERE s.credit_person_id=? OR e.person_id=? ORDER BY s.id");
+    $stmt->execute([$personId,$personId]);
+    $sales = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    $stmt = $pdo->prepare("SELECT r.id,r.person_id,r.sale_id,r.credit_entry_id,e.person_id AS entry_person_id,s.credit_person_id AS sale_person_id
+        FROM store_credit_returns r
+        LEFT JOIN store_credit_entries e ON e.id=r.credit_entry_id
+        LEFT JOIN pos_sales s ON s.id=r.sale_id
+        LEFT JOIN store_credit_entries se ON se.id=s.credit_entry_id
+        WHERE r.person_id=? OR e.person_id=? OR s.credit_person_id=? OR se.person_id=? ORDER BY r.id");
+    $stmt->execute([$personId,$personId,$personId,$personId]);
+    return ['entries'=>$entries,'sales'=>$sales,'returns'=>$stmt->fetchAll(PDO::FETCH_ASSOC) ?: []];
+}
+
+function pv_account_archive_ensure(PDO $pdo): void
+{
+    $pdo->exec("CREATE TABLE IF NOT EXISTS store_credit_person_archives (
+        source_person_id INTEGER PRIMARY KEY, target_person_id INTEGER, reason TEXT NOT NULL,
+        snapshot_json TEXT NOT NULL, archived_by INTEGER, archived_at TEXT NOT NULL,
+        FOREIGN KEY(source_person_id) REFERENCES store_credit_people(id) ON DELETE RESTRICT,
+        FOREIGN KEY(target_person_id) REFERENCES store_credit_people(id) ON DELETE RESTRICT
+    )");
+    foreach (['store_credit_entries'=>'person_id','pos_sales'=>'credit_person_id','store_credit_returns'=>'person_id'] as $table=>$column) {
+        foreach (['insert'=>'INSERT','update'=>'UPDATE OF ' . $column] as $suffix=>$event) {
+            $pdo->exec("CREATE TRIGGER IF NOT EXISTS pv_archived_" . $table . "_" . $suffix . "
+                BEFORE " . $event . " ON " . $table . "
+                WHEN EXISTS (SELECT 1 FROM store_credit_person_archives a WHERE a.source_person_id=NEW." . $column . ")
+                BEGIN SELECT RAISE(ABORT, 'Personel karti arsivlendi. Sayfayi yenileyip aktif kisiyi secin.'); END");
+        }
+    }
+    $pdo->exec("CREATE TRIGGER IF NOT EXISTS pv_archived_person_reactivate
+        BEFORE UPDATE OF is_active ON store_credit_people
+        WHEN NEW.is_active=1 AND EXISTS (SELECT 1 FROM store_credit_person_archives a WHERE a.source_person_id=OLD.id)
+        BEGIN SELECT RAISE(ABORT, 'Bu personel karti Fatih tarafindan arsivlendi. Aktif karti secin.'); END");
+}
+
+function pv_account_archive(int $sourceId, int $targetId, string $reason, bool $transfer): array
+{
+    if (!pv_account_admin()) throw new RuntimeException('Bu işlem yalnızca Fatih kullanıcısına aittir.');
+    if ($sourceId <= 0 || ($transfer && ($targetId <= 0 || $targetId === $sourceId))) throw new RuntimeException('Kaynak ve hedef personel farklı olmalıdır.');
+    $reason = trim($reason);
+    if (mb_strlen($reason,'UTF-8') < 6 || mb_strlen($reason,'UTF-8') > 300) throw new RuntimeException('Açıklama 6-300 karakter arasında olmalıdır.');
+    $pdo = db();
+    $pdo->exec('BEGIN IMMEDIATE');
+    try {
+        pv_account_archive_ensure($pdo);
+        $source = pv_person($sourceId);
+        if (!$source) throw new RuntimeException('Kaynak kart bulunamadı veya daha önce kaldırılmış.');
+        $target = $transfer ? pv_person($targetId) : null;
+        if ($transfer && !$target) throw new RuntimeException('Hedef personel aktif olmalıdır.');
+        $snapshot = pv_account_snapshot($pdo,$sourceId);
+        $counts = array_map('count',$snapshot);
+        if (!$transfer && array_sum($counts) > 0) throw new RuntimeException('Bu kartta geçmiş hareket veya fiş var. Önce Hesabı Aktar işlemini kullanın.');
+        $sourceCents = pv_balance_cents($sourceId);
+        $targetCents = $transfer ? pv_balance_cents($targetId) : 0;
+        if ($transfer) {
+            foreach ($snapshot['sales'] as $sale) {
+                if (((int)$sale['credit_person_id'] !== 0 && (int)$sale['credit_person_id'] !== $sourceId)
+                    || ((int)$sale['credit_entry_id'] > 0 && (int)$sale['entry_person_id'] !== $sourceId)) throw new RuntimeException('Fiş bağlantılarında tutarsızlık var; işlem durduruldu.');
+            }
+            foreach ($snapshot['returns'] as $return) {
+                if ((int)$return['person_id'] !== $sourceId || (int)$return['entry_person_id'] !== $sourceId
+                    || (int)$return['sale_person_id'] !== $sourceId) throw new RuntimeException('İade bağlantılarında tutarsızlık var; işlem durduruldu.');
+            }
+            $update = $pdo->prepare('UPDATE pos_sales SET credit_person_id=?,customer_name=? WHERE id=?');
+            foreach ($snapshot['sales'] as $sale) {
+                $update->execute([$targetId,(string)$target['full_name'],(int)$sale['id']]);
+                if ($update->rowCount() !== 1) throw new RuntimeException('Fiş aktarımı tamamlanamadı.');
+            }
+            $stmt = $pdo->prepare('UPDATE store_credit_returns SET person_id=? WHERE person_id=?');
+            $stmt->execute([$targetId,$sourceId]);
+            if ($stmt->rowCount() !== $counts['returns']) throw new RuntimeException('İade aktarımı tamamlanamadı.');
+            $stmt = $pdo->prepare('UPDATE store_credit_entries SET person_id=? WHERE person_id=?');
+            $stmt->execute([$targetId,$sourceId]);
+            if ($stmt->rowCount() !== $counts['entries']) throw new RuntimeException('Hareket aktarımı tamamlanamadı.');
+            if (array_sum(array_map('count',pv_account_snapshot($pdo,$sourceId))) !== 0
+                || pv_balance_cents($sourceId) !== 0 || pv_balance_cents($targetId) !== $targetCents+$sourceCents) throw new RuntimeException('Aktarım sonrası bakiye kontrolü başarısız; işlem geri alındı.');
+        }
+        $snapshot['source'] = $source;
+        $snapshot['target_before'] = $target;
+        $snapshot['source_balance_cents'] = $sourceCents;
+        $snapshot['target_balance_before_cents'] = $targetCents;
+        $snapshot['target_balance_after_cents'] = $transfer ? pv_balance_cents($targetId) : null;
+        $json = json_encode($snapshot,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+        $pdo->prepare('INSERT INTO store_credit_person_archives (source_person_id,target_person_id,reason,snapshot_json,archived_by,archived_at) VALUES (?,?,?,?,?,?)')
+            ->execute([$sourceId,$transfer?$targetId:null,$reason,$json,current_user()['id']??null,now()]);
+        $stmt = $pdo->prepare('UPDATE store_credit_people SET is_active=0,updated_at=? WHERE id=? AND is_active=1');
+        $stmt->execute([now(),$sourceId]);
+        if ($stmt->rowCount() !== 1) throw new RuntimeException('Kaynak kart kaldırılamadı.');
+        audit_action('magaza_personel_veresiye',$sourceId,$transfer?'hesap_aktarildi':'personel_arsivlendi',
+            ['full_name'=>$source['full_name'],'balance_cents'=>$sourceCents,'is_active'=>1],
+            ['target_person_id'=>$transfer?$targetId:null,'target_name'=>$target['full_name']??null,'counts'=>$counts,'reason'=>$reason,'is_active'=>0],
+            (string)$source['full_name']);
+        $pdo->exec('COMMIT');
+        return $counts;
+    } catch (Throwable $e) {
+        $pdo->exec('ROLLBACK');
+        throw $e;
+    }
 }
 
 function pv_due_date(string $entryDate): string
@@ -337,6 +456,22 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     require_store_sales_write();
     require_csrf();
     $action = trim((string)($_POST['action'] ?? ''));
+
+    if ($action === 'transfer_person_account' || $action === 'archive_person_account') {
+        $sourceId = (int)($_POST['person_id'] ?? 0);
+        $targetId = (int)($_POST['target_person_id'] ?? 0);
+        $transfer = $action === 'transfer_person_account';
+        try {
+            $counts = pv_account_archive($sourceId,$targetId,(string)($_POST['reason'] ?? ''),$transfer);
+            flash('success',$transfer
+                ? 'Hesap aktarıldı; ' . $counts['sales'] . ' fiş, ' . $counts['entries'] . ' hareket ve ' . $counts['returns'] . ' iade korundu. Eski kart listeden kaldırıldı.'
+                : 'Hareketsiz personel kartı listeden kaldırıldı; arşiv kaydı korundu.');
+        } catch (Throwable $e) {
+            flash('error',$e->getMessage());
+            redirect('magaza-veresiye.php?person=' . $sourceId . '&focus=person');
+        }
+        redirect('magaza-veresiye.php' . ($transfer?'?person=' . $targetId . '&focus=person':''));
+    }
 
     if ($action === 'return_item') {
         $personId = (int)($_POST['person_id'] ?? 0);
@@ -492,28 +627,29 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 }
 
 $q = trim((string)($_GET['q'] ?? ''));
-$people = [];
+$allPeople = db()->query("SELECT p.*, COALESCE(SUM(CASE WHEN e.is_cancelled=0 AND e.entry_type='debt' THEN e.amount WHEN e.is_cancelled=0 AND e.entry_type IN ('payment','return') THEN -e.amount ELSE 0 END),0) AS balance
+    FROM store_credit_people p LEFT JOIN store_credit_entries e ON e.person_id=p.id
+    WHERE p.is_active=1 GROUP BY p.id ORDER BY p.full_name,p.id")->fetchAll() ?: [];
+$people = $allPeople;
 if ($q !== '') {
-    $normalizedQuery = pv_normalize_name($q);
-    $stmt = db()->prepare("SELECT p.*, COALESCE(SUM(CASE WHEN e.is_cancelled=0 AND e.entry_type='debt' THEN e.amount WHEN e.is_cancelled=0 AND e.entry_type IN ('payment','return') THEN -e.amount ELSE 0 END),0) AS balance
-        FROM store_credit_people p LEFT JOIN store_credit_entries e ON e.person_id=p.id
-        WHERE p.is_active=1 AND p.search_name LIKE ?
-        GROUP BY p.id
-        ORDER BY CASE WHEN p.search_name=? THEN 0 ELSE 1 END, LENGTH(p.search_name) ASC, p.full_name ASC
-        LIMIT 1");
-    $stmt->execute(['%' . $normalizedQuery . '%', $normalizedQuery]);
-    $found = $stmt->fetch();
-    if ($found) $people[] = $found;
-} else {
-    $stmt = db()->query("SELECT p.*, COALESCE(SUM(CASE WHEN e.is_cancelled=0 AND e.entry_type='debt' THEN e.amount WHEN e.is_cancelled=0 AND e.entry_type IN ('payment','return') THEN -e.amount ELSE 0 END),0) AS balance
-        FROM store_credit_people p LEFT JOIN store_credit_entries e ON e.person_id=p.id
-        WHERE p.is_active=1 GROUP BY p.id ORDER BY p.full_name");
-    $people = $stmt->fetchAll() ?: [];
+    $key = pv_account_search_key($q);
+    $people = array_values(array_filter($allPeople, static function ($person) use ($key) {
+        return mb_strpos(pv_account_search_key($person['full_name']),$key,0,'UTF-8') !== false;
+    }));
+    usort($people,static function ($a,$b) use ($key) {
+        $aExact = pv_account_search_key($a['full_name']) === $key ? 0 : 1;
+        $bExact = pv_account_search_key($b['full_name']) === $key ? 0 : 1;
+        return ($aExact <=> $bExact) ?: strcmp((string)$a['full_name'],(string)$b['full_name']) ?: ((int)$a['id'] <=> (int)$b['id']);
+    });
 }
+$canManagePersonAccounts = pv_account_admin();
 
 $selectedId = (int)($_GET['person'] ?? 0);
 if ($selectedId <= 0 && $q !== '' && count($people) === 1) $selectedId = (int)$people[0]['id'];
 $selected = $selectedId ? pv_person($selectedId) : null;
+if (!$selected) $selectedId = 0;
+$accountSnapshot = ($selected && $canManagePersonAccounts) ? pv_account_snapshot(db(),$selectedId) : null;
+$accountHasHistory = $accountSnapshot !== null && array_sum(array_map('count',$accountSnapshot)) > 0;
 $entrySourceToken = $selected ? pv_entry_token() : '';
 
 $peopleIds = array_map(static function ($person) { return (int)$person['id']; }, $people);
@@ -609,7 +745,7 @@ body.store-sales-user .main>.alert{display:block!important}
       <form class="pv-search" method="get"><input name="q" value="<?php echo e($q); ?>" placeholder="Ad veya soyad yaz"><button class="btn btn-secondary">Ara</button></form>
       <div class="pv-person-list">
         <?php if(!$people): ?><p class="empty"><?php echo $q!==''?'Aramaya uygun personel bulunamadı.':'Henüz personel eklenmedi.'; ?></p><?php endif; ?>
-        <?php foreach($people as $person): $personOverdue=(float)($overdueByPerson[(int)$person['id']]??0); $personBalance=(float)$person['balance']; $personIsSelected=(int)$person['id']===$selectedId; ?><a class="pv-person<?php echo $personIsSelected?' is-selected':''; ?>" data-pv-person-link data-pv-person-id="<?php echo e((int)$person['id']); ?>" <?php if($personIsSelected): ?>data-pv-selected="1" aria-expanded="true"<?php endif; ?> href="magaza-veresiye.php?person=<?php echo e($person['id']); ?>&focus=person"><span class="pv-person-meta"><strong><?php echo e($person['full_name']); ?></strong><small><?php echo e($person['notes'] ?: 'Personel veresiye kartı'); ?></small><?php if($personOverdue>0.004): ?><small class="pv-overdue-note">Gecikmiş: <?php echo e(money($personOverdue)); ?></small><?php endif; ?><?php if($personBalance < -0.004): ?><small class="pv-overdue-note">Fazla tahsilat: <?php echo e(money(abs($personBalance))); ?> · Kontrol gerekli</small><?php endif; ?></span><strong class="<?php echo $personBalance>0?'pv-debt':'pv-paid'; ?>"><?php echo e(money($personBalance)); ?></strong></a><?php endforeach; ?>
+        <?php foreach($people as $person): $personOverdue=(float)($overdueByPerson[(int)$person['id']]??0); $personBalance=(float)$person['balance']; $personIsSelected=(int)$person['id']===$selectedId; ?><a class="pv-person<?php echo $personIsSelected?' is-selected':''; ?>" data-pv-person-link data-pv-person-id="<?php echo e((int)$person['id']); ?>" <?php if($personIsSelected): ?>data-pv-selected="1" aria-expanded="true"<?php endif; ?> href="magaza-veresiye.php?person=<?php echo e($person['id']); ?>&focus=person"><span class="pv-person-meta"><strong><?php echo e($person['full_name']); ?></strong><small><?php echo e($person['notes'] ?: 'Personel veresiye kartı'); ?><?php if($canManagePersonAccounts): ?> · Kart #<?php echo e((int)$person['id']); ?><?php endif; ?></small><?php if($personOverdue>0.004): ?><small class="pv-overdue-note">Gecikmiş: <?php echo e(money($personOverdue)); ?></small><?php endif; ?><?php if($personBalance < -0.004): ?><small class="pv-overdue-note">Fazla tahsilat: <?php echo e(money(abs($personBalance))); ?> · Kontrol gerekli</small><?php endif; ?></span><strong class="<?php echo $personBalance>0?'pv-debt':'pv-paid'; ?>"><?php echo e(money($personBalance)); ?></strong></a><?php endforeach; ?>
       </div>
     </article>
     <article class="panel-card" style="margin-top:16px">
@@ -626,6 +762,30 @@ body.store-sales-user .main>.alert{display:block!important}
       <div class="card-head"><h3>Veresiye hareketleri</h3></div><p class="empty">İsim aramasından bir personel seç veya yeni personel ekle.</p>
     <?php else: ?>
       <div class="card-head"><div><h3><?php echo e($selected['full_name']); ?></h3><span>Kişi bazında veresiye, fiş, iade ve ödeme geçmişi</span></div><div><strong class="<?php echo (float)$selected['balance']>0?'pv-debt':'pv-paid'; ?>"><?php echo e(money((float)$selected['balance'])); ?> kalan</strong><?php if($selectedOverdue>0.004): ?><small class="pv-overdue-note">Gecikmiş: <?php echo e(money($selectedOverdue)); ?></small><?php endif; ?><?php if((float)$selected['balance'] < -0.004): ?><small class="pv-overdue-note">Fazla tahsilat <?php echo e(money(abs((float)$selected['balance']))); ?> · Yeni tahsilat kapalı</small><?php endif; ?></div></div>
+      <?php if($canManagePersonAccounts): ?>
+      <div style="display:grid;gap:8px;padding:0 16px 16px">
+        <small class="muted">Kart #<?php echo e($selectedId); ?> · <?php echo e(count($accountSnapshot['sales'])); ?> fiş · <?php echo e(count($accountSnapshot['entries'])); ?> hareket</small>
+        <details style="border:1px solid #dbe5de;border-radius:12px;padding:10px">
+          <summary style="cursor:pointer;font-weight:850;color:#16482e">⇄ Hesabı Aktar</summary>
+          <form method="post" class="pv-form" onsubmit="return confirm('Seçili kartın tüm fişleri, borçları, tahsilatları ve iadeleri hedef karta aktarılacak. Eski kart arşivlenip listeden kaldırılacak. Onaylıyor musunuz?');">
+            <?php echo csrf_field(); ?><input type="hidden" name="action" value="transfer_person_account"><input type="hidden" name="person_id" value="<?php echo e($selectedId); ?>">
+            <p class="pv-open-note">Kaynak: <?php echo e($selected['full_name']); ?> (#<?php echo e($selectedId); ?>) · Kalan <?php echo e(money((float)$selected['balance'])); ?>. Tüm geçmiş hedef karta taşınır; kasa, stok ve gün sonu toplamları değişmez.</p>
+            <label>Aktarılacak doğru personel<select name="target_person_id" required><option value="">Hedef personeli seçin</option><?php foreach($allPeople as $targetPerson): if((int)$targetPerson['id']===$selectedId) continue; ?><option value="<?php echo e((int)$targetPerson['id']); ?>"><?php echo e($targetPerson['full_name']); ?> (#<?php echo e((int)$targetPerson['id']); ?>) — <?php echo e(money((float)$targetPerson['balance'])); ?></option><?php endforeach; ?></select></label>
+            <label>Aktarım nedeni<input name="reason" required minlength="6" maxlength="300" placeholder="Örn. Mükerrer açılan personel kartı"></label>
+            <button class="btn btn-primary" type="submit">Hesabı Aktar ve Eski Kartı Kaldır</button>
+          </form>
+        </details>
+        <details style="border:1px solid #e4b3ad;border-radius:12px;padding:10px">
+          <summary style="cursor:pointer;font-weight:850;color:#a33f35">İsmi Sil</summary>
+          <?php if($accountHasHistory): ?><p class="pv-open-note">Bu kartta hareket veya fiş var. Geçmişi korumak için önce Hesabı Aktar seçeneğini kullanın.</p>
+          <?php else: ?><form method="post" class="pv-form" onsubmit="return confirm('Bu hareketsiz personel kartı arşivlenip listeden kaldırılacak. Onaylıyor musunuz?');">
+            <?php echo csrf_field(); ?><input type="hidden" name="action" value="archive_person_account"><input type="hidden" name="person_id" value="<?php echo e($selectedId); ?>">
+            <label>Silme nedeni<input name="reason" required minlength="6" maxlength="300" placeholder="Örn. Yanlış açılan isim"></label>
+            <button class="btn btn-secondary" style="color:#a33f35" type="submit">İsmi Sil (Arşivle)</button>
+          </form><?php endif; ?>
+        </details>
+      </div>
+      <?php endif; ?>
       <div class="pv-returns">
         <h4>Ürün iadesi</h4>
         <p class="pv-open-note">Yalnız bu personelin veresiye fişinde aldığı ürünler iade edilir. İade tutarı açık borcu aşamaz; nakit veya karttan para çıkışı oluşmaz.</p>
