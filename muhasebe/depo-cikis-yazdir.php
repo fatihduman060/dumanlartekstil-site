@@ -38,6 +38,7 @@ $grandTotal = (float)($row['total'] ?? ($subtotal - $discountAmount + $vatAmount
 $balanceSummary = depo_cikis_balance_summary($row);
 $rows = $row['items'] ?? [];
 $densePrint = count($rows) >= 13;
+$anchorPrintFooter = count($rows) <= 30;
 $hasProductType = false;
 foreach ($rows as $r) {
     if (trim((string)($r['product_type'] ?? '')) !== '') {
@@ -73,7 +74,9 @@ $editUrl = 'depo-cikis.php?edit='.(int)$row['id'];
 .balance-note{font-size:2.3mm;line-height:1.3;margin:1.5mm 0 0;color:#465268}
 @media print{
   html,body{height:auto!important;overflow:visible!important}
-  .page{display:block;height:auto!important;min-height:296mm;overflow:visible!important}
+  .page{display:block;height:auto!important;min-height:0!important;overflow:visible!important}
+  .page.anchor-print-footer{display:flex!important;flex-direction:column;min-height:297mm!important}
+  .page.anchor-print-footer .bottom{margin-top:auto}
   .content{padding-bottom:3mm!important}
   .items .empty-row{display:none}
   .balance-summary{margin-top:2mm;padding:1mm 2.5mm}
@@ -88,19 +91,23 @@ $editUrl = 'depo-cikis.php?edit='.(int)$row['id'];
   table.items{overflow:visible}
   .items thead{display:table-header-group}
   .items tr,.note{break-inside:avoid;page-break-inside:avoid}
-  .page.dense-print .header{height:42mm!important}
-  .page.dense-print .logo{width:100mm!important;height:26mm!important;margin-bottom:2mm!important}
-  .page.dense-print .contact{height:8mm!important}
-  .page.dense-print .content{padding-top:5mm!important}
-  .page.dense-print .doc-head{margin-bottom:3mm}
-  .page.dense-print .date-row{min-height:8mm!important}
+  .page.dense-print .header{height:23mm!important;padding-top:1mm!important}
+  .page.dense-print .logo{width:78mm!important;height:13mm!important;margin-bottom:1mm!important}
+  .page.dense-print .contact{height:7mm!important}
+  .page.dense-print .content{padding-top:3mm!important}
+  .page.dense-print .doc-head{margin-bottom:2mm}
+  .page.dense-print .date-row{min-height:7mm!important}
   .page.dense-print .customer-name{font-size:5mm!important}
-  .page.dense-print .items{font-size:2.4mm}
-  .page.dense-print .items td{height:3.3mm!important;padding:.3mm .8mm;line-height:1.08}
-  .page.dense-print .items th{padding:1mm .7mm!important}
+  .page.dense-print .items{font-size:3mm}
+  .page.dense-print .items td{height:4mm!important;padding:.3mm .85mm;line-height:1.12}
+  .page.dense-print .items th{font-size:2.9mm;padding:1.2mm .7mm!important}
   .page.dense-print .total-line td{height:4mm!important}
-  .page.dense-print .balance-row{font-size:2.6mm}
-  .page.dense-print .note{font-size:2.8mm}
+  .page.dense-print .balance-row{font-size:2.8mm}
+  .page.dense-print .note{font-size:3mm}
+  .page.dense-print .note.empty-note{display:none}
+  .page.dense-print .bottom{height:6mm!important;background:linear-gradient(to bottom,#efc36d,#f9e4aa,#efc36d)!important}
+  .page.dense-print .bottom:after{height:6mm!important;font-size:2.8mm!important}
+  .page.dense-print .features{display:none!important}
 }
 .note-text{font-size:3.8mm;font-weight:900;color:#b42318;line-height:1.25;overflow-wrap:anywhere}
 @media print{
@@ -115,7 +122,7 @@ $editUrl = 'depo-cikis.php?edit='.(int)$row['id'];
   <button type="button" onclick="window.print()">Yazdır / PDF al</button>
   <?php if (!$isShared): ?><?php depo_cikis_share_button((int)$row['id']); ?><a href="<?php echo e($editUrl); ?>">Düzenlemeye dön</a><a href="depo-cikis.php">Depo çıkış listesi</a><?php endif; ?>
 </div>
-<main class="page<?php echo $densePrint ? ' dense-print' : ''; ?>">
+<main class="page<?php echo $densePrint ? ' dense-print' : ''; ?><?php echo $anchorPrintFooter ? ' anchor-print-footer' : ''; ?>">
 <section class="header"><img class="logo" src="<?php echo e($logoSrc); ?>" alt="Dumanlar"><div class="brand-line"><?php echo e($title); ?></div></section>
 <section class="contact"><div><span class="ico">T</span>0 (356) 715 82 83</div><div><span class="ico">M</span>dumanlartekstil@yahoo.com</div><div class="web-cell"><span class="ico">W</span>www.dumanlartekstil.com.tr</div><div><span class="ico wa" aria-label="WhatsApp"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16.02 3.2A12.73 12.73 0 0 0 5.2 22.65L3.8 28.8l6.29-1.66A12.74 12.74 0 1 0 16.02 3.2Zm0 23.12c-2.05 0-4.06-.6-5.78-1.74l-.41-.27-3.74.99 1-3.64-.27-.42a10.35 10.35 0 1 1 9.2 5.08Zm5.96-7.74c-.33-.16-1.93-.95-2.23-1.06-.3-.11-.52-.16-.74.16-.22.33-.85 1.06-1.04 1.28-.19.22-.38.25-.7.08-.33-.16-1.38-.51-2.63-1.62-.97-.86-1.62-1.92-1.81-2.25-.19-.33-.02-.5.14-.66.15-.15.33-.38.49-.57.16-.19.22-.33.33-.55.11-.22.05-.41-.03-.57-.08-.16-.74-1.78-1.01-2.44-.27-.64-.54-.55-.74-.56h-.63c-.22 0-.57.08-.87.41-.3.33-1.14 1.11-1.14 2.71s1.17 3.15 1.33 3.37c.16.22 2.3 3.51 5.57 4.92.78.34 1.39.54 1.86.69.78.25 1.49.21 2.05.13.63-.09 1.93-.79 2.2-1.55.27-.76.27-1.42.19-1.55-.08-.14-.3-.22-.63-.38Z"/></svg></span>0 (356) 715 82 83</div><div class="address-cell"><span class="ico">A</span><span class="address-text"><span>Kelkit Osb Mah. Beyllikbükü Cad. No:8</span><strong>ERBAA/TOKAT</strong></span></div></section>
 <section class="content"><div class="doc-head"><div class="title-wrap"><div class="customer-name"><?php echo e($customer); ?></div><?php if ($customerAddress !== ''): ?><div class="customer-info"><div><b>Adres</b><span><?php echo e($customerAddress); ?></span></div></div><?php endif; ?><div class="city"><?php echo e($city ?: '-'); ?></div></div><div class="date-box"><div class="date-row"><b>SİPARİŞ TARİHİ</b><strong><?php echo e(tr_date($dispatchDate)); ?></strong></div><div class="date-row"><b>SİPARİŞ NO</b><strong><?php echo e($dispatchNo); ?></strong></div></div></div>
@@ -126,7 +133,7 @@ $editUrl = 'depo-cikis.php?edit='.(int)$row['id'];
 <?php endforeach; ?>
 <?php if ($balanceSummary['note'] !== ''): ?><p class="balance-note"><?php echo e($balanceSummary['note']); ?></p><?php endif; ?>
 </section>
-<div class="note"><span class="note-mark">N</span><span>NOT</span><span class="note-text"><?php echo $note !== '' ? nl2br(e($note)) : ''; ?></span></div></section>
+<div class="note<?php echo trim($note) === '' ? ' empty-note' : ''; ?>"><span class="note-mark">N</span><span>NOT</span><span class="note-text"><?php echo $note !== '' ? nl2br(e($note)) : ''; ?></span></div></section>
 <section class="bottom" data-footer="<?php echo e($footerText); ?>"><div class="features"><div class="feature"><div class="ficon">1</div><div><b>YÜKSEK KALİTE</b><span>Kaliteli üretim standardı</span></div></div><div class="feature"><div class="ficon">2</div><div><b>ZAMANINDA TESLİMAT</b><span>Siparişlerinizi zamanında teslim ediyoruz.</span></div></div><div class="feature"><div class="ficon">3</div><div><b>GÜVENİLİR HİZMET</b><span>Müşteri memnuniyetini önceliğimiz kabul ediyoruz.</span></div></div><div class="thanks">Teşekkür eder,<br>iyi çalışmalar dileriz.</div></div></section>
 </main>
 </body>
