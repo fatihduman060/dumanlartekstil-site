@@ -152,7 +152,7 @@ function pv_guarded_payment_insert(int $personId, float $amount, string $date, s
     return (int)db()->lastInsertId();
 }
 
-function pv_private_collection_save(int $personId, int $expectedBalanceCents, string $description, string $sourceToken): array
+function pv_private_collection_save(int $personId, int $expectedBalanceCents, int $amountCents, string $description, string $sourceToken): array
 {
     if (!pv_account_admin()) throw new RuntimeException('Özel tahsilatı yalnızca Fatih kaydedebilir.');
     $description = trim($description);
@@ -184,8 +184,11 @@ function pv_private_collection_save(int $personId, int $expectedBalanceCents, st
         if ($balanceCents !== $expectedBalanceCents) {
             throw new RuntimeException('Personelin açık borcu değişmiş. Güncel tutarı görmek için sayfayı yenileyin.');
         }
+        if ($amountCents <= 0 || $amountCents > $balanceCents) {
+            throw new RuntimeException('Tahsilat tutarı sıfırdan büyük ve açık borç olan ' . money($balanceCents / 100) . ' tutarından fazla olmamalıdır.');
+        }
 
-        $amount = $balanceCents / 100;
+        $amount = $amountCents / 100;
         $entryDate = date('Y-m-d');
         $entryId = pv_guarded_payment_insert($personId, $amount, $entryDate, 'owner_private', $sourceToken, $description);
         audit_action('magaza_personel_veresiye_hareketi', $entryId, 'fatih_ozel_tahsilat', null, [
@@ -196,7 +199,7 @@ function pv_private_collection_save(int $personId, int $expectedBalanceCents, st
             'daily_breakdown_id'=>null,
         ], (string)$person['full_name']);
         $pdo->commit();
-        return ['id'=>$entryId, 'amount'=>$amount, 'duplicate'=>false];
+        return ['id'=>$entryId, 'amount'=>$amount, 'remaining'=>($balanceCents - $amountCents) / 100, 'duplicate'=>false];
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         throw $e;
@@ -511,10 +514,19 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     if ($action === 'private_collection') {
         $personId = (int)($_POST['person_id'] ?? 0);
         try {
-            $result = pv_private_collection_save($personId, (int)($_POST['expected_balance_cents'] ?? 0), (string)($_POST['description'] ?? ''), (string)($_POST['source_token'] ?? ''));
+            $rawAmount = trim((string)($_POST['amount'] ?? ''));
+            if (!preg_match('/^(?:\d+(?:[,.]\d{1,2})?|\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d{1,3}(?:,\d{3})+\.\d{1,2})$/D', $rawAmount)) {
+                throw new RuntimeException('Tahsilat tutarını en fazla iki ondalık basamakla yazın.');
+            }
+            $amount = decimal_from_input($rawAmount);
+            if (!is_finite($amount) || $amount <= 0 || $amount > PHP_INT_MAX / 100) {
+                throw new RuntimeException('Geçerli bir tahsilat tutarı yazın.');
+            }
+            $amountCents = (int)round($amount * 100);
+            $result = pv_private_collection_save($personId, (int)($_POST['expected_balance_cents'] ?? 0), $amountCents, (string)($_POST['description'] ?? ''), (string)($_POST['source_token'] ?? ''));
             flash('success', !empty($result['duplicate'])
                 ? 'Bu özel tahsilat zaten kaydedilmişti; ikinci kayıt oluşturulmadı.'
-                : money((float)$result['amount']) . ' özel tahsilat olarak kaydedildi. Personelin açık borcu kapandı; günlük mağaza ve Barkodlu Satış toplamları değişmedi.');
+                : money((float)$result['amount']) . ' özel tahsilat olarak kaydedildi. Kalan borç: ' . money((float)$result['remaining']) . '. Günlük mağaza ve Barkodlu Satış toplamları değişmedi.');
         } catch (Throwable $e) {
             flash('error', $e->getMessage());
         }
@@ -837,12 +849,13 @@ body.store-sales-user .main>.alert{display:block!important}
       <?php if($canManagePersonAccounts && (float)$selected['balance']>0.004): ?>
       <div style="padding:0 16px 16px">
         <details style="border:1px solid #d9c994;border-radius:12px;padding:10px;background:#fffdf5">
-          <summary style="cursor:pointer;font-weight:850;color:#6a4c16">Fatih özel tahsilatı · hesabı kapat</summary>
-          <form method="post" class="pv-form" onsubmit="return confirm('Bu personelin açık borcunun tamamı özel tahsilatla kapatılacak. Günlük mağaza ve Barkodlu Satış toplamları değişmeyecek. Onaylıyor musunuz?');">
+          <summary style="cursor:pointer;font-weight:850;color:#6a4c16">Fatih özel tahsilatı · borçtan düş</summary>
+          <form method="post" class="pv-form" onsubmit="return confirm('Girilen tutar personelin açık borcundan özel tahsilat olarak düşülecek. Günlük mağaza ve Barkodlu Satış toplamları değişmeyecek. Onaylıyor musunuz?');">
             <?php echo csrf_field(); ?><input type="hidden" name="action" value="private_collection"><input type="hidden" name="person_id" value="<?php echo e($selectedId); ?>"><input type="hidden" name="expected_balance_cents" value="<?php echo e((int)round((float)$selected['balance'] * 100)); ?>"><input type="hidden" name="source_token" value="<?php echo e($privateCollectionToken); ?>">
-            <p class="pv-open-note">Kapatılacak açık borç: <strong><?php echo e(money((float)$selected['balance'])); ?></strong>. Tutar kayıttan otomatik alınır. Bu tahsilat personel geçmişinde görünür; günlük mağaza, barkodlu satış ve kasa/banka toplamlarına eklenmez.</p>
+            <p class="pv-open-note">Açık borç: <strong><?php echo e(money((float)$selected['balance'])); ?></strong>. Bu tutarın istediğiniz kadarını tahsil edebilirsiniz; kalan borç korunur. İşlem personel geçmişinde görünür; günlük mağaza, barkodlu satış ve kasa/banka toplamlarına eklenmez.</p>
+            <label>Tahsil edilen tutar<input data-money-input name="amount" type="text" inputmode="decimal" required placeholder="0,00"></label>
             <label>Tahsilat açıklaması<textarea name="description" rows="2" required minlength="5" maxlength="500" placeholder="Tahsilatın kimden, nasıl ve nerede alındığını yazın"></textarea></label>
-            <button class="btn btn-primary" type="submit">Açık borcun tamamını kapat</button>
+            <button class="btn btn-primary" type="submit">Tutarı borçtan düş</button>
           </form>
         </details>
       </div>
