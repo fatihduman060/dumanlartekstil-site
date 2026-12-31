@@ -152,6 +152,57 @@ function pv_guarded_payment_insert(int $personId, float $amount, string $date, s
     return (int)db()->lastInsertId();
 }
 
+function pv_private_collection_save(int $personId, int $expectedBalanceCents, string $description, string $sourceToken): array
+{
+    if (!pv_account_admin()) throw new RuntimeException('Özel tahsilatı yalnızca Fatih kaydedebilir.');
+    $description = trim($description);
+    if (mb_strlen($description, 'UTF-8') < 5 || mb_strlen($description, 'UTF-8') > 500) {
+        throw new RuntimeException('Özel tahsilat açıklaması 5–500 karakter olmalıdır.');
+    }
+    if (strlen($sourceToken) < 20 || strlen($sourceToken) > 100 || !preg_match('/^[A-Za-z0-9_.:-]+$/D', $sourceToken)) {
+        throw new RuntimeException('Tahsilat güvenlik anahtarı geçersiz. Sayfayı yenileyip tekrar deneyin.');
+    }
+
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $existingStmt = $pdo->prepare('SELECT id,person_id,payment_method,amount FROM store_credit_entries WHERE source_token=? LIMIT 1');
+        $existingStmt->execute([$sourceToken]);
+        $existing = $existingStmt->fetch() ?: null;
+        if ($existing) {
+            if ((int)$existing['person_id'] !== $personId || (string)$existing['payment_method'] !== 'owner_private') {
+                throw new RuntimeException('Tahsilat güvenlik anahtarı başka bir işleme ait. Sayfayı yenileyin.');
+            }
+            $pdo->commit();
+            return ['id'=>(int)$existing['id'], 'amount'=>(float)$existing['amount'], 'duplicate'=>true];
+        }
+
+        $person = pv_person($personId);
+        if (!$person) throw new RuntimeException('Aktif personel kartı bulunamadı.');
+        $balanceCents = pv_balance_cents($personId);
+        if ($balanceCents <= 0) throw new RuntimeException('Bu personelin kapatılacak açık borcu yok.');
+        if ($balanceCents !== $expectedBalanceCents) {
+            throw new RuntimeException('Personelin açık borcu değişmiş. Güncel tutarı görmek için sayfayı yenileyin.');
+        }
+
+        $amount = $balanceCents / 100;
+        $entryDate = date('Y-m-d');
+        $entryId = pv_guarded_payment_insert($personId, $amount, $entryDate, 'owner_private', $sourceToken, $description);
+        audit_action('magaza_personel_veresiye_hareketi', $entryId, 'fatih_ozel_tahsilat', null, [
+            'person_id'=>$personId,
+            'amount'=>$amount,
+            'date'=>$entryDate,
+            'description'=>$description,
+            'daily_breakdown_id'=>null,
+        ], (string)$person['full_name']);
+        $pdo->commit();
+        return ['id'=>$entryId, 'amount'=>$amount, 'duplicate'=>false];
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
+
 function pv_pos_sales_credit_entry_supported(): bool
 {
     static $supported = null;
@@ -457,6 +508,19 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     require_csrf();
     $action = trim((string)($_POST['action'] ?? ''));
 
+    if ($action === 'private_collection') {
+        $personId = (int)($_POST['person_id'] ?? 0);
+        try {
+            $result = pv_private_collection_save($personId, (int)($_POST['expected_balance_cents'] ?? 0), (string)($_POST['description'] ?? ''), (string)($_POST['source_token'] ?? ''));
+            flash('success', !empty($result['duplicate'])
+                ? 'Bu özel tahsilat zaten kaydedilmişti; ikinci kayıt oluşturulmadı.'
+                : money((float)$result['amount']) . ' özel tahsilat olarak kaydedildi. Personelin açık borcu kapandı; günlük mağaza ve Barkodlu Satış toplamları değişmedi.');
+        } catch (Throwable $e) {
+            flash('error', $e->getMessage());
+        }
+        redirect('magaza-veresiye.php?person=' . $personId . '&focus=person');
+    }
+
     if ($action === 'transfer_person_account' || $action === 'archive_person_account') {
         $sourceId = (int)($_POST['person_id'] ?? 0);
         $targetId = (int)($_POST['target_person_id'] ?? 0);
@@ -599,6 +663,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $stmt->execute([$id]);
         $entry = $stmt->fetch() ?: null;
         if ($entry) {
+            if ((string)($entry['payment_method'] ?? '') === 'owner_private' && !pv_account_admin()) {
+                flash('error', 'Özel tahsilatı yalnızca Fatih iptal edebilir.');
+                redirect('magaza-veresiye.php?person=' . (int)$entry['person_id']);
+            }
             if ((string)$entry['entry_type'] === 'return') {
                 flash('error', 'Ürün iadesi bu listeden iptal edilemez; stok ve satış toplamı korunuyor.');
                 redirect('magaza-veresiye.php?person=' . (int)$entry['person_id']);
@@ -610,7 +678,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             }
             db()->beginTransaction();
             try {
-                pv_daily_sync((string)$entry['entry_date'], (string)$entry['entry_type'], (string)($entry['payment_method'] ?? ''), -(float)$entry['amount']);
+                if ((string)($entry['payment_method'] ?? '') !== 'owner_private') {
+                    pv_daily_sync((string)$entry['entry_date'], (string)$entry['entry_type'], (string)($entry['payment_method'] ?? ''), -(float)$entry['amount']);
+                }
                 db()->prepare('UPDATE store_credit_entries SET is_cancelled=1,cancelled_at=?,cancelled_by=?,cancel_reason=?,updated_at=? WHERE id=?')
                     ->execute([now(), current_user()['id'] ?? null, 'Liste üzerinden iptal edildi', now(), $id]);
                 db()->commit();
@@ -651,6 +721,7 @@ if (!$selected) $selectedId = 0;
 $accountSnapshot = ($selected && $canManagePersonAccounts) ? pv_account_snapshot(db(),$selectedId) : null;
 $accountHasHistory = $accountSnapshot !== null && array_sum(array_map('count',$accountSnapshot)) > 0;
 $entrySourceToken = $selected ? pv_entry_token() : '';
+$privateCollectionToken = ($selected && $canManagePersonAccounts) ? pv_entry_token() : '';
 
 $peopleIds = array_map(static function ($person) { return (int)$person['id']; }, $people);
 $peopleSchedules = pv_credit_schedules($peopleIds, false);
@@ -693,7 +764,8 @@ $dailySql = "SELECT e.*, p.full_name, u.display_name AS user_name
     FROM store_credit_entries e
     JOIN store_credit_people p ON p.id=e.person_id
     LEFT JOIN users u ON u.id=e.created_by
-    WHERE e.is_cancelled=0";
+    WHERE e.is_cancelled=0
+      AND NOT (e.entry_type='payment' AND e.payment_method='owner_private')";
 $dailyParams = [];
 if ($selectedId > 0) {
     $dailySql .= ' AND e.person_id=?';
@@ -762,6 +834,19 @@ body.store-sales-user .main>.alert{display:block!important}
       <div class="card-head"><h3>Veresiye hareketleri</h3></div><p class="empty">İsim aramasından bir personel seç veya yeni personel ekle.</p>
     <?php else: ?>
       <div class="card-head"><div><h3><?php echo e($selected['full_name']); ?></h3><span>Kişi bazında veresiye, fiş, iade ve ödeme geçmişi</span></div><div><strong class="<?php echo (float)$selected['balance']>0?'pv-debt':'pv-paid'; ?>"><?php echo e(money((float)$selected['balance'])); ?> kalan</strong><?php if($selectedOverdue>0.004): ?><small class="pv-overdue-note">Gecikmiş: <?php echo e(money($selectedOverdue)); ?></small><?php endif; ?><?php if((float)$selected['balance'] < -0.004): ?><small class="pv-overdue-note">Fazla tahsilat <?php echo e(money(abs((float)$selected['balance']))); ?> · Yeni tahsilat kapalı</small><?php endif; ?></div></div>
+      <?php if($canManagePersonAccounts && (float)$selected['balance']>0.004): ?>
+      <div style="padding:0 16px 16px">
+        <details style="border:1px solid #d9c994;border-radius:12px;padding:10px;background:#fffdf5">
+          <summary style="cursor:pointer;font-weight:850;color:#6a4c16">Fatih özel tahsilatı · hesabı kapat</summary>
+          <form method="post" class="pv-form" onsubmit="return confirm('Bu personelin açık borcunun tamamı özel tahsilatla kapatılacak. Günlük mağaza ve Barkodlu Satış toplamları değişmeyecek. Onaylıyor musunuz?');">
+            <?php echo csrf_field(); ?><input type="hidden" name="action" value="private_collection"><input type="hidden" name="person_id" value="<?php echo e($selectedId); ?>"><input type="hidden" name="expected_balance_cents" value="<?php echo e((int)round((float)$selected['balance'] * 100)); ?>"><input type="hidden" name="source_token" value="<?php echo e($privateCollectionToken); ?>">
+            <p class="pv-open-note">Kapatılacak açık borç: <strong><?php echo e(money((float)$selected['balance'])); ?></strong>. Tutar kayıttan otomatik alınır. Bu tahsilat personel geçmişinde görünür; günlük mağaza, barkodlu satış ve kasa/banka toplamlarına eklenmez.</p>
+            <label>Tahsilat açıklaması<textarea name="description" rows="2" required minlength="5" maxlength="500" placeholder="Tahsilatın kimden, nasıl ve nerede alındığını yazın"></textarea></label>
+            <button class="btn btn-primary" type="submit">Açık borcun tamamını kapat</button>
+          </form>
+        </details>
+      </div>
+      <?php endif; ?>
       <?php if($canManagePersonAccounts): ?>
       <div style="display:grid;gap:8px;padding:0 16px 16px">
         <small class="muted">Kart #<?php echo e($selectedId); ?> · <?php echo e(count($accountSnapshot['sales'])); ?> fiş · <?php echo e(count($accountSnapshot['entries'])); ?> hareket</small>
@@ -843,7 +928,21 @@ body.store-sales-user .main>.alert{display:block!important}
       </form>
       <div class="table-wrap"><table><thead><tr><th>Tarih</th><th>İşlem</th><th>Açıklama</th><th class="right">Borç</th><th class="right">Ödeme / İade</th><th></th></tr></thead><tbody>
         <?php if(!$entries): ?><tr><td colspan="6" class="empty">Bu personelin henüz hareketi yok.</td></tr><?php endif; ?>
-        <?php foreach($entries as $entry): $cancelled=(int)$entry['is_cancelled']===1; $linkedPosSaleId=(int)($posSaleEntryMap[(int)$entry['id']]??0); ?><tr class="<?php echo $cancelled?'pv-cancelled':''; ?>"><td><?php echo e(tr_date($entry['entry_date'])); ?></td><td><?php echo $cancelled?badge('İptal','neutral'):badge($entry['entry_type']==='debt'?'Veresiye':($entry['entry_type']==='return'?'Ürün iadesi':'Tahsilat'),$entry['entry_type']==='debt'?'warning':'success'); ?></td><td><?php echo e($entry['description'] ?: '-'); ?><small><?php echo e($entry['user_name'] ?: '-'); ?></small></td><td class="right"><?php echo !$cancelled&&$entry['entry_type']==='debt'?e(money((float)$entry['amount'])):'-'; ?></td><td class="right"><?php echo !$cancelled&&in_array($entry['entry_type'],['payment','return'],true)?e(money((float)$entry['amount'])):'-'; ?></td><td><?php if(!$cancelled&&$linkedPosSaleId>0): ?><?php echo badge('Satışa bağlı','neutral'); ?><?php elseif(!$cancelled&&$entry['entry_type']==='return'): ?><?php echo badge('İadeye bağlı','neutral'); ?><?php elseif(!$cancelled&&can_manage_store_sales()): ?><form method="post" onsubmit="return confirm('Bu hareket iptal edilsin mi? Kayıt silinmez.');"><?php echo csrf_field(); ?><input type="hidden" name="action" value="cancel_entry"><input type="hidden" name="id" value="<?php echo e($entry['id']); ?>"><button>İptal</button></form><?php endif; ?></td></tr><?php endforeach; ?>
+        <?php foreach($entries as $entry):
+          $cancelled = (int)$entry['is_cancelled'] === 1;
+          $privateCollection = (string)($entry['payment_method'] ?? '') === 'owner_private';
+          $linkedPosSaleId = (int)($posSaleEntryMap[(int)$entry['id']] ?? 0);
+          $entryLabel = $entry['entry_type'] === 'debt' ? 'Veresiye' : ($entry['entry_type'] === 'return' ? 'Ürün iadesi' : ($privateCollection ? 'Özel tahsilat' : 'Tahsilat'));
+        ?>
+        <tr class="<?php echo $cancelled?'pv-cancelled':''; ?>">
+          <td><?php echo e(tr_date($entry['entry_date'])); ?></td>
+          <td><?php echo $cancelled ? badge('İptal','neutral') : badge($entryLabel,$entry['entry_type']==='debt'?'warning':'success'); ?></td>
+          <td><?php echo e($entry['description'] ?: '-'); ?><small><?php echo e($entry['user_name'] ?: '-'); ?><?php if($privateCollection): ?> · Gün sonuna yansımaz<?php endif; ?></small></td>
+          <td class="right"><?php echo !$cancelled&&$entry['entry_type']==='debt'?e(money((float)$entry['amount'])):'-'; ?></td>
+          <td class="right"><?php echo !$cancelled&&in_array($entry['entry_type'],['payment','return'],true)?e(money((float)$entry['amount'])):'-'; ?></td>
+          <td><?php if(!$cancelled&&$linkedPosSaleId>0): ?><?php echo badge('Satışa bağlı','neutral'); ?><?php elseif(!$cancelled&&$entry['entry_type']==='return'): ?><?php echo badge('İadeye bağlı','neutral'); ?><?php elseif(!$cancelled&&can_manage_store_sales()&&(!$privateCollection||$canManagePersonAccounts)): ?><form method="post" onsubmit="return confirm('Bu hareket iptal edilsin mi? Kayıt silinmez.');"><?php echo csrf_field(); ?><input type="hidden" name="action" value="cancel_entry"><input type="hidden" name="id" value="<?php echo e($entry['id']); ?>"><button>İptal</button></form><?php endif; ?></td>
+        </tr>
+        <?php endforeach; ?>
       </tbody></table></div>
     <?php endif; ?>
   </article>
