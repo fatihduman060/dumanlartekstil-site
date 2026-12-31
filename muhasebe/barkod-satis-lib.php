@@ -104,9 +104,11 @@ function pos_credit_collections_on_date(string $date): array
         throw new InvalidArgumentException('Geçerli bir tahsilat tarihi seçin.');
     }
     pos_store_credit_ensure();
-    $stmt = db()->prepare("SELECT e.id,e.person_id,e.amount,e.payment_method,e.entry_date,e.created_at,p.full_name
+    $stmt = db()->prepare("SELECT e.id,e.person_id,e.amount,e.payment_method,e.entry_date,e.created_at,p.full_name,
+            COALESCE(NULLIF(TRIM(u.display_name),''),u.username) AS collected_by
         FROM store_credit_entries e
         JOIN store_credit_people p ON p.id=e.person_id
+        LEFT JOIN users u ON u.id=e.created_by
         WHERE e.entry_type='payment'
           AND e.entry_date=?
           AND COALESCE(e.is_cancelled,0)=0
