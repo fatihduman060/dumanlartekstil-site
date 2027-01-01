@@ -134,14 +134,14 @@ function kart_ekstre_next_period(string $period): string
 function kart_ekstre_find_account(array $card): int
 {
     $names = array_merge([(string)$card['account_name']], $card['aliases'] ?? []);
-    $stmt = db()->prepare("SELECT id FROM accounts WHERE name=? AND account_type='banka' LIMIT 1");
+    $stmt = db()->prepare("SELECT id FROM accounts WHERE name=? AND account_type='banka' AND is_active=1 LIMIT 1");
     foreach ($names as $name) {
         $stmt->execute([$name]);
         $id = (int)($stmt->fetchColumn() ?: 0);
         if ($id > 0) return $id;
     }
 
-    $stmt = db()->prepare("SELECT id FROM accounts WHERE account_type='banka' AND bank_name=? AND name LIKE ? ORDER BY is_active DESC, id ASC LIMIT 1");
+    $stmt = db()->prepare("SELECT id FROM accounts WHERE account_type='banka' AND is_active=1 AND bank_name=? AND name LIKE ? ORDER BY id ASC LIMIT 1");
     $stmt->execute([(string)$card['bank_name'], '%Fatih%']);
     return (int)($stmt->fetchColumn() ?: 0);
 }
