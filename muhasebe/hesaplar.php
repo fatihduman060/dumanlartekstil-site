@@ -358,6 +358,67 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         redirect('hesaplar.php');
     }
 
+    if ($action === 'retire_inactive_cash_account') {
+        require_admin();
+        $from = (int)($_POST['from_account_id'] ?? 0);
+        $to = (int)($_POST['to_account_id'] ?? 0);
+        $expectedBalance = (float)($_POST['expected_balance'] ?? 0);
+        $requestToken = hesap_request_token($_POST['request_token'] ?? '');
+        if ($from <= 0 || $to <= 0 || $from === $to || $requestToken === '') {
+            flash('error', 'Kasa devri için geçerli hesaplar ve işlem anahtarı seçilmeli.');
+            redirect('hesaplar.php#hesap-listesi');
+        }
+        try {
+            db()->beginTransaction();
+            $accountStmt = db()->prepare('SELECT id, name, account_type, is_active FROM accounts WHERE id=?');
+            $accountStmt->execute([$from]);
+            $source = $accountStmt->fetch();
+            $accountStmt->execute([$to]);
+            $destination = $accountStmt->fetch();
+            if (!$source || !$destination
+                || $source['account_type'] !== 'kasa' || $destination['account_type'] !== 'kasa'
+                || (int)$source['is_active'] !== 0 || (int)$destination['is_active'] !== 1) {
+                throw new RuntimeException('Yalnızca pasif bir kasa aktif bir kasaya devredilebilir.');
+            }
+            $balance = round(account_balance($from), 2);
+            if (abs($balance) < 0.005 || abs($balance - $expectedBalance) > 0.005) {
+                throw new RuntimeException('Kasa bakiyesi değişmiş veya sıfırlanmış. Sayfayı yenileyip tekrar kontrol edin.');
+            }
+            $destinationBefore = round(account_balance($to), 2);
+            $amount = abs($balance);
+            $sourceDirection = $balance < 0 ? 'in' : 'out';
+            $destinationDirection = $balance < 0 ? 'out' : 'in';
+            $description = 'Pasif kasa bakiye devri: ' . $source['name'] . ' → ' . $destination['name']
+                . ' / Önceki bakiye: ' . money($balance);
+            $insert = db()->prepare('INSERT INTO account_transactions
+                (account_id, direction, amount, transaction_date, source_type, source_id, transfer_group, request_token, description, created_by, created_at)
+                VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)');
+            $date = date('Y-m-d');
+            $createdAt = now();
+            $insert->execute([$from, $sourceDirection, $amount, $date, 'transfer', $requestToken, $requestToken, $description, current_user()['id'], $createdAt]);
+            $sourceTransactionId = (int)db()->lastInsertId();
+            $insert->execute([$to, $destinationDirection, $amount, $date, 'transfer', $requestToken, null, $description, current_user()['id'], $createdAt]);
+            $destinationTransactionId = (int)db()->lastInsertId();
+            if (abs(account_balance($from)) > 0.005
+                || abs(account_balance($to) - ($destinationBefore + $balance)) > 0.005) {
+                throw new RuntimeException('Devir bakiyeleri doğrulanamadı.');
+            }
+            db()->commit();
+            log_action('Pasif kasa bakiyesi devredildi', $description);
+            audit_action('hesap_hareketi', null, 'pasif_kasa_devri', null, [
+                'from' => $from, 'to' => $to, 'signed_balance' => $balance,
+                'source_transaction_id' => $sourceTransactionId,
+                'destination_transaction_id' => $destinationTransactionId,
+                'transfer_group' => $requestToken,
+            ], $description);
+            flash('success', $source['name'] . ' bakiyesi ' . $destination['name'] . ' hesabına devredildi. Toplam kasa bakiyesi değişmedi.');
+        } catch (Throwable $e) {
+            if (db()->inTransaction()) db()->rollBack();
+            flash('error', 'Pasif kasa devri yapılamadı: ' . $e->getMessage());
+        }
+        redirect('hesaplar.php#hesap-listesi');
+    }
+
     if ($action === 'delete_transaction') {
         $id = (int)($_POST['id'] ?? 0);
         $reason = trim((string)($_POST['cancel_reason'] ?? ''));
@@ -470,6 +531,15 @@ if (!empty($_GET['edit'])) {
 
 $accounts = accounts_for_select(false);
 $summary = account_summary();
+$listedAccounts = array_values(array_filter($accounts, fn($a) =>
+    (int)$a['is_active'] === 1 || abs(account_balance((int)$a['id'])) >= 0.005
+));
+$closedAccounts = array_values(array_filter($accounts, fn($a) =>
+    (int)$a['is_active'] === 0 && abs(account_balance((int)$a['id'])) < 0.005
+));
+$activeCashAccounts = array_values(array_filter($accounts, fn($a) =>
+    (int)$a['is_active'] === 1 && $a['account_type'] === 'kasa'
+));
 $bankList = turkiye_banka_listesi();
 $bankCards = [];
 foreach ($accounts as $account) {
@@ -652,20 +722,60 @@ page_header('Kasa / Banka', 'hesaplar');
       <table>
         <thead><tr><th>Hesap</th><th>Tip</th><th>Banka / IBAN</th><th>Durum</th><th class="right">Bakiye</th><th></th></tr></thead>
         <tbody>
-          <?php if(!$accounts): ?><tr><td colspan="6" class="empty">Hesap yok.</td></tr><?php endif; ?>
-          <?php foreach($accounts as $a): $bal=account_balance((int)$a['id']); ?>
+          <?php if(!$listedAccounts): ?><tr><td colspan="6" class="empty">Gösterilecek aktif veya bakiyeli hesap yok.</td></tr><?php endif; ?>
+          <?php foreach($listedAccounts as $a): $bal=account_balance((int)$a['id']); ?>
           <tr>
             <td><strong><?php echo e($a['name']); ?></strong><small>Açılış: <?php echo e(money($a['opening_balance'])); ?></small></td>
             <td><?php echo badge(account_type_label($a['account_type']), account_type_tone($a['account_type'])); ?></td>
             <td><strong><?php echo e($a['bank_name'] ?: (($a['account_type'] ?? '') === 'kasa' ? 'Kasa' : '-')); ?></strong><small><?php echo e($a['iban'] ?: 'IBAN girilmedi'); ?></small></td>
             <td><?php echo ((int)$a['is_active']===1) ? badge('Aktif','success') : badge('Pasif','neutral'); ?></td>
             <td class="right"><strong class="<?php echo $bal>=0?'text-success':'text-danger'; ?>"><?php echo e(money($bal)); ?></strong></td>
-            <td class="row-actions"><a href="hesaplar.php?account_id=<?php echo e($a['id']); ?>#hesap-hareketleri">Hareketler</a><a href="hesaplar.php?edit=<?php echo e($a['id']); ?>">Düzenle</a></td>
+            <td class="row-actions">
+              <a href="hesaplar.php?account_id=<?php echo e($a['id']); ?>#hesap-hareketleri">Hareketler</a>
+              <a href="hesaplar.php?edit=<?php echo e($a['id']); ?>">Düzenle</a>
+              <?php if (is_admin() && (int)$a['is_active'] === 0 && $a['account_type'] === 'kasa'
+                  && abs($bal) >= 0.005 && $activeCashAccounts): ?>
+              <form method="post" onsubmit="return confirm('Pasif kasanın <?php echo e(money($bal)); ?> bakiyesi seçilen aktif kasaya devredilecek. Geçmiş hareketler korunacak. Devam edilsin mi?');">
+                <?php echo csrf_field(); ?>
+                <input type="hidden" name="action" value="retire_inactive_cash_account">
+                <input type="hidden" name="from_account_id" value="<?php echo e($a['id']); ?>">
+                <input type="hidden" name="expected_balance" value="<?php echo e(round($bal, 2)); ?>">
+                <input type="hidden" name="request_token" value="<?php echo e(bin2hex(random_bytes(16))); ?>">
+                <select name="to_account_id" aria-label="Bakiye devredilecek kasa">
+                  <?php foreach($activeCashAccounts as $cash): ?>
+                  <option value="<?php echo e($cash['id']); ?>" <?php echo strcasecmp($cash['name'], 'Ana Kasa') === 0 ? 'selected' : ''; ?>><?php echo e($cash['name']); ?></option>
+                  <?php endforeach; ?>
+                </select>
+                <button type="submit">Bakiyeyi devret</button>
+              </form>
+              <?php endif; ?>
+            </td>
           </tr>
           <?php endforeach; ?>
         </tbody>
       </table>
     </div>
+    <?php if ($closedAccounts): ?>
+    <details style="margin-top:12px">
+      <summary>Bakiyesi sıfır olan pasif hesaplar (<?php echo count($closedAccounts); ?>)</summary>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Hesap</th><th>Tip</th><th>Durum</th><th class="right">Bakiye</th><th></th></tr></thead>
+          <tbody>
+            <?php foreach($closedAccounts as $a): ?>
+            <tr>
+              <td><strong><?php echo e($a['name']); ?></strong></td>
+              <td><?php echo badge(account_type_label($a['account_type']), account_type_tone($a['account_type'])); ?></td>
+              <td><?php echo badge('Pasif','neutral'); ?></td>
+              <td class="right"><?php echo e(money(0)); ?></td>
+              <td class="row-actions"><a href="hesaplar.php?account_id=<?php echo e($a['id']); ?>#hesap-hareketleri">Hareketler</a><a href="hesaplar.php?edit=<?php echo e($a['id']); ?>">Düzenle</a></td>
+            </tr>
+            <?php endforeach; ?>
+          </tbody>
+        </table>
+      </div>
+    </details>
+    <?php endif; ?>
   </article>
 </section>
 
