@@ -39,9 +39,9 @@ $balanceSummary = depo_cikis_balance_summary($row);
 $rows = $row['items'] ?? [];
 $itemCount = count($rows);
 $printClasses = $itemCount > 50 ? ' compact-print dense-print ultra-print multi-page'
-    : ($itemCount > 40 ? ' compact-print dense-print ultra-print'
-    : ($itemCount > 30 ? ' compact-print dense-print'
-    : ($itemCount > 24 ? ' compact-print' : '')));
+    : ($itemCount > 36 ? ' compact-print dense-print ultra-print'
+    : ($itemCount > 25 ? ' compact-print dense-print'
+    : ($itemCount > 22 ? ' compact-print' : ($itemCount > 18 ? ' mid-print' : ''))));
 $hasProductType = false;
 foreach ($rows as $r) {
     if (trim((string)($r['product_type'] ?? '')) !== '') {
@@ -112,15 +112,30 @@ $editUrl = 'depo-cikis.php?edit='.(int)$row['id'];
   .page.dense-print .note-text{font-size:3.5mm}
 }
 @media print{
-  /* Keep short orders readable and anchor the banner to the bottom of the A4 sheet. */
-  .page{display:flex!important;flex-direction:column!important;height:297mm!important;min-height:297mm!important;overflow:visible!important}
-  .content{flex:0 0 auto}
-  .items{font-size:3.1mm!important}
-  .items td{height:5mm!important;padding:.65mm 1.1mm!important;line-height:1.15!important}
+  /* A dedicated last grid row keeps the banner at the paper edge without shrinking short orders. */
+  .page{display:grid!important;grid-template-rows:auto auto minmax(auto,1fr) auto!important;height:297mm!important;min-height:297mm!important;overflow:visible!important}
+  .content{padding-bottom:3mm!important}
+  .items{font-size:3.3mm!important}
+  .items td{height:5mm!important;padding:.6mm 1.1mm!important;line-height:1.15!important}
   .total-line td{height:5.2mm!important}
-  .bottom{height:35mm!important;margin-top:auto!important;background:linear-gradient(to bottom,var(--navy) 0,var(--navy) 28mm,#efc36d 28mm,#f9e4aa 31.5mm,#efc36d 35mm)!important}
-  .bottom:after{height:7mm!important}
-  .features{height:28mm!important}
+  .bottom{position:relative!important;left:auto!important;right:auto!important;bottom:auto!important;height:30mm!important;margin-top:0!important;background:linear-gradient(to bottom,var(--navy) 0,var(--navy) 24mm,#efc36d 24mm,#f9e4aa 27mm,#efc36d 30mm)!important}
+  .bottom:after{height:6mm!important}
+  .features{height:24mm!important}
+
+  .page.mid-print .header{height:44mm!important}
+  .page.mid-print .logo{height:26mm!important;margin-bottom:2mm!important}
+  .page.mid-print .contact{height:8.5mm!important}
+  .page.mid-print .content{padding-top:5mm!important}
+  .page.mid-print .doc-head{margin-bottom:4mm}
+  .page.mid-print .date-row{min-height:9mm!important}
+  .page.mid-print .bottom{height:18mm!important;background:linear-gradient(to bottom,var(--navy) 0,var(--navy) 14.5mm,#efc36d 14.5mm,#f9e4aa 16.25mm,#efc36d 18mm)!important}
+  .page.mid-print .bottom:after{height:3.5mm!important;font-size:2.2mm!important}
+  .page.mid-print .features{height:14.5mm!important;padding:1mm 7mm!important}
+  .page.mid-print .feature{height:12mm;grid-template-columns:7mm 1fr;gap:1.5mm}
+  .page.mid-print .ficon{width:7mm;height:7mm}
+  .page.mid-print .feature b{font-size:2.2mm}
+  .page.mid-print .feature span{font-size:1.8mm}
+  .page.mid-print .thanks{padding:1.2mm;font-size:3mm}
 
   /* Tighten long orders in steps, preserving the larger type on short orders. */
   .page.compact-print .header{height:46mm!important}
@@ -133,15 +148,15 @@ $editUrl = 'depo-cikis.php?edit='.(int)$row['id'];
   .page.compact-print .items td{height:4.3mm!important;padding:.45mm .9mm!important}
   .page.compact-print .items th{padding:1.3mm .8mm!important}
   .page.compact-print .total-line td{height:4.5mm!important}
-  .page.compact-print .bottom{height:30mm!important;background:linear-gradient(to bottom,var(--navy) 0,var(--navy) 24mm,#efc36d 24mm,#f9e4aa 27mm,#efc36d 30mm)!important}
-  .page.compact-print .bottom:after{height:6mm!important}
-  .page.compact-print .features{height:24mm!important}
+  .page.compact-print .bottom{height:27mm!important;background:linear-gradient(to bottom,var(--navy) 0,var(--navy) 21.5mm,#efc36d 21.5mm,#f9e4aa 24.25mm,#efc36d 27mm)!important}
+  .page.compact-print .bottom:after{height:5.5mm!important}
+  .page.compact-print .features{height:21.5mm!important}
 
   .page.dense-print .items{font-size:2.65mm!important}
   .page.dense-print .items td{height:3.6mm!important;padding:.25mm .7mm!important;line-height:1.12!important}
-  .page.dense-print .bottom{height:25mm!important;background:linear-gradient(to bottom,var(--navy) 0,var(--navy) 20mm,#efc36d 20mm,#f9e4aa 22.5mm,#efc36d 25mm)!important}
-  .page.dense-print .bottom:after{height:5mm!important}
-  .page.dense-print .features{height:20mm!important;padding:2mm 9mm!important}
+  .page.dense-print .bottom{height:23mm!important;background:linear-gradient(to bottom,var(--navy) 0,var(--navy) 18.5mm,#efc36d 18.5mm,#f9e4aa 20.75mm,#efc36d 23mm)!important}
+  .page.dense-print .bottom:after{height:4.5mm!important}
+  .page.dense-print .features{height:18.5mm!important;padding:2mm 9mm!important}
   .page.dense-print .feature{height:15mm}
   .page.dense-print .thanks{padding:1.5mm}
   .page.ultra-print .header{height:36mm!important;padding-top:3.5mm!important}
@@ -161,14 +176,14 @@ $editUrl = 'depo-cikis.php?edit='.(int)$row['id'];
   .page.ultra-print .balance-summary{margin-top:1mm;padding:.5mm 2mm}
   .page.ultra-print .balance-row{padding:.4mm 0;font-size:2.4mm}
   .page.ultra-print .note{margin-top:1.5mm;font-size:2.6mm}
-  .page.ultra-print .bottom{height:20mm!important;background:linear-gradient(to bottom,var(--navy) 0,var(--navy) 16mm,#efc36d 16mm,#f9e4aa 18mm,#efc36d 20mm)!important}
-  .page.ultra-print .bottom:after{height:4mm!important;font-size:2.2mm!important}
-  .page.ultra-print .features{height:16mm!important;padding:1mm 7mm!important}
+  .page.ultra-print .bottom{height:18mm!important;background:linear-gradient(to bottom,var(--navy) 0,var(--navy) 14.5mm,#efc36d 14.5mm,#f9e4aa 16.25mm,#efc36d 18mm)!important}
+  .page.ultra-print .bottom:after{height:3.5mm!important;font-size:2.2mm!important}
+  .page.ultra-print .features{height:14.5mm!important;padding:1mm 7mm!important}
   .page.ultra-print .feature{height:13mm}
   .page.ultra-print .feature b{font-size:2.1mm}
   .page.ultra-print .feature span{font-size:1.8mm}
   .page.ultra-print .thanks{padding:1mm;font-size:3mm}
-  .page.multi-page{height:auto!important;min-height:297mm!important}
+  .page.multi-page{display:block!important;height:auto!important;min-height:297mm!important}
 }
 </style>
 </head>
