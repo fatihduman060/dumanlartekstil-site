@@ -37,7 +37,11 @@ $vatAmount = (float)($row['vat_amount'] ?? 0);
 $grandTotal = (float)($row['total'] ?? ($subtotal - $discountAmount + $vatAmount));
 $balanceSummary = depo_cikis_balance_summary($row);
 $rows = $row['items'] ?? [];
-$densePrint = count($rows) >= 13;
+$itemCount = count($rows);
+$printClasses = $itemCount > 50 ? ' compact-print dense-print ultra-print multi-page'
+    : ($itemCount > 40 ? ' compact-print dense-print ultra-print'
+    : ($itemCount > 30 ? ' compact-print dense-print'
+    : ($itemCount > 24 ? ' compact-print' : '')));
 $hasProductType = false;
 foreach ($rows as $r) {
     if (trim((string)($r['product_type'] ?? '')) !== '') {
@@ -107,6 +111,65 @@ $editUrl = 'depo-cikis.php?edit='.(int)$row['id'];
   .note-text{color:#b42318!important;print-color-adjust:exact;-webkit-print-color-adjust:exact}
   .page.dense-print .note-text{font-size:3.5mm}
 }
+@media print{
+  /* Keep short orders readable and anchor the banner to the bottom of the A4 sheet. */
+  .page{display:flex!important;flex-direction:column!important;height:297mm!important;min-height:297mm!important;overflow:visible!important}
+  .content{flex:0 0 auto}
+  .items{font-size:3.1mm!important}
+  .items td{height:5mm!important;padding:.65mm 1.1mm!important;line-height:1.15!important}
+  .total-line td{height:5.2mm!important}
+  .bottom{height:35mm!important;margin-top:auto!important;background:linear-gradient(to bottom,var(--navy) 0,var(--navy) 28mm,#efc36d 28mm,#f9e4aa 31.5mm,#efc36d 35mm)!important}
+  .bottom:after{height:7mm!important}
+  .features{height:28mm!important}
+
+  /* Tighten long orders in steps, preserving the larger type on short orders. */
+  .page.compact-print .header{height:46mm!important}
+  .page.compact-print .logo{height:28mm!important}
+  .page.compact-print .contact{height:9mm!important}
+  .page.compact-print .content{padding-top:6mm!important}
+  .page.compact-print .doc-head{margin-bottom:4mm}
+  .page.compact-print .date-row{min-height:9mm!important}
+  .page.compact-print .items{font-size:2.9mm!important}
+  .page.compact-print .items td{height:4.3mm!important;padding:.45mm .9mm!important}
+  .page.compact-print .items th{padding:1.3mm .8mm!important}
+  .page.compact-print .total-line td{height:4.5mm!important}
+  .page.compact-print .bottom{height:30mm!important;background:linear-gradient(to bottom,var(--navy) 0,var(--navy) 24mm,#efc36d 24mm,#f9e4aa 27mm,#efc36d 30mm)!important}
+  .page.compact-print .bottom:after{height:6mm!important}
+  .page.compact-print .features{height:24mm!important}
+
+  .page.dense-print .items{font-size:2.65mm!important}
+  .page.dense-print .items td{height:3.6mm!important;padding:.25mm .7mm!important;line-height:1.12!important}
+  .page.dense-print .bottom{height:25mm!important;background:linear-gradient(to bottom,var(--navy) 0,var(--navy) 20mm,#efc36d 20mm,#f9e4aa 22.5mm,#efc36d 25mm)!important}
+  .page.dense-print .bottom:after{height:5mm!important}
+  .page.dense-print .features{height:20mm!important;padding:2mm 9mm!important}
+  .page.dense-print .feature{height:15mm}
+  .page.dense-print .thanks{padding:1.5mm}
+  .page.ultra-print .header{height:36mm!important;padding-top:3.5mm!important}
+  .page.ultra-print .logo{width:88mm!important;height:23mm!important;margin-bottom:1.5mm!important}
+  .page.ultra-print .brand-line{font-size:2.7mm!important}
+  .page.ultra-print .contact{height:7mm!important}
+  .page.ultra-print .content{padding-top:3mm!important;padding-bottom:1mm!important}
+  .page.ultra-print .doc-head{margin-bottom:2mm}
+  .page.ultra-print .customer-name{font-size:4.5mm!important;margin-bottom:1mm!important}
+  .page.ultra-print .customer-info{padding:1.3mm 2mm!important;margin-bottom:1mm!important}
+  .page.ultra-print .city{font-size:3.7mm!important}
+  .page.ultra-print .date-row{min-height:7mm!important}
+  .page.ultra-print .items{font-size:2.5mm!important}
+  .page.ultra-print .items td{height:3mm!important;padding:.15mm .6mm!important}
+  .page.ultra-print .items th{padding:.7mm .6mm!important}
+  .page.ultra-print .total-line td{height:3.5mm!important}
+  .page.ultra-print .balance-summary{margin-top:1mm;padding:.5mm 2mm}
+  .page.ultra-print .balance-row{padding:.4mm 0;font-size:2.4mm}
+  .page.ultra-print .note{margin-top:1.5mm;font-size:2.6mm}
+  .page.ultra-print .bottom{height:20mm!important;background:linear-gradient(to bottom,var(--navy) 0,var(--navy) 16mm,#efc36d 16mm,#f9e4aa 18mm,#efc36d 20mm)!important}
+  .page.ultra-print .bottom:after{height:4mm!important;font-size:2.2mm!important}
+  .page.ultra-print .features{height:16mm!important;padding:1mm 7mm!important}
+  .page.ultra-print .feature{height:13mm}
+  .page.ultra-print .feature b{font-size:2.1mm}
+  .page.ultra-print .feature span{font-size:1.8mm}
+  .page.ultra-print .thanks{padding:1mm;font-size:3mm}
+  .page.multi-page{height:auto!important;min-height:297mm!important}
+}
 </style>
 </head>
 <body>
@@ -115,7 +178,7 @@ $editUrl = 'depo-cikis.php?edit='.(int)$row['id'];
   <button type="button" onclick="window.print()">Yazdır / PDF al</button>
   <?php if (!$isShared): ?><?php depo_cikis_share_button((int)$row['id']); ?><a href="<?php echo e($editUrl); ?>">Düzenlemeye dön</a><a href="depo-cikis.php">Depo çıkış listesi</a><?php endif; ?>
 </div>
-<main class="page<?php echo $densePrint ? ' dense-print' : ''; ?>">
+<main class="page<?php echo $printClasses; ?>">
 <section class="header"><img class="logo" src="<?php echo e($logoSrc); ?>" alt="Dumanlar"><div class="brand-line"><?php echo e($title); ?></div></section>
 <section class="contact"><div><span class="ico">T</span>0 (356) 715 82 83</div><div><span class="ico">M</span>dumanlartekstil@yahoo.com</div><div class="web-cell"><span class="ico">W</span>www.dumanlartekstil.com.tr</div><div><span class="ico wa" aria-label="WhatsApp"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16.02 3.2A12.73 12.73 0 0 0 5.2 22.65L3.8 28.8l6.29-1.66A12.74 12.74 0 1 0 16.02 3.2Zm0 23.12c-2.05 0-4.06-.6-5.78-1.74l-.41-.27-3.74.99 1-3.64-.27-.42a10.35 10.35 0 1 1 9.2 5.08Zm5.96-7.74c-.33-.16-1.93-.95-2.23-1.06-.3-.11-.52-.16-.74.16-.22.33-.85 1.06-1.04 1.28-.19.22-.38.25-.7.08-.33-.16-1.38-.51-2.63-1.62-.97-.86-1.62-1.92-1.81-2.25-.19-.33-.02-.5.14-.66.15-.15.33-.38.49-.57.16-.19.22-.33.33-.55.11-.22.05-.41-.03-.57-.08-.16-.74-1.78-1.01-2.44-.27-.64-.54-.55-.74-.56h-.63c-.22 0-.57.08-.87.41-.3.33-1.14 1.11-1.14 2.71s1.17 3.15 1.33 3.37c.16.22 2.3 3.51 5.57 4.92.78.34 1.39.54 1.86.69.78.25 1.49.21 2.05.13.63-.09 1.93-.79 2.2-1.55.27-.76.27-1.42.19-1.55-.08-.14-.3-.22-.63-.38Z"/></svg></span>0 (356) 715 82 83</div><div class="address-cell"><span class="ico">A</span><span class="address-text"><span>Kelkit Osb Mah. Beyllikbükü Cad. No:8</span><strong>ERBAA/TOKAT</strong></span></div></section>
 <section class="content"><div class="doc-head"><div class="title-wrap"><div class="customer-name"><?php echo e($customer); ?></div><?php if ($customerAddress !== ''): ?><div class="customer-info"><div><b>Adres</b><span><?php echo e($customerAddress); ?></span></div></div><?php endif; ?><div class="city"><?php echo e($city ?: '-'); ?></div></div><div class="date-box"><div class="date-row"><b>SİPARİŞ TARİHİ</b><strong><?php echo e(tr_date($dispatchDate)); ?></strong></div><div class="date-row"><b>SİPARİŞ NO</b><strong><?php echo e($dispatchNo); ?></strong></div></div></div>
