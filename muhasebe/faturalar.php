@@ -517,18 +517,28 @@ $yearOutgoingStmt = db()->prepare("SELECT COALESCE(SUM(total_amount),0) AS total
 $yearOutgoingStmt->execute([$yearStart, $yearEnd]);
 $yearOutgoing = $yearOutgoingStmt->fetch() ?: ['total_tl'=>0,'invoice_count'=>0];
 $invoiceSeriesYear = (int)date('Y');
-$invoiceSeriesPrefix = 'DMN' . $invoiceSeriesYear;
-$invoiceSeriesStmt = db()->prepare("SELECT invoice_no FROM invoices WHERE direction='giden' AND invoice_no IS NOT NULL AND UPPER(invoice_no) LIKE ?");
-$invoiceSeriesStmt->execute([$invoiceSeriesPrefix . '%']);
-$lastInvoiceSequence = 0;
+$invoiceSeriesPrefixes = ['DMN', 'DMA'];
+$invoiceSeriesSequences = array_fill_keys($invoiceSeriesPrefixes, 0);
+$invoiceSeriesStmt = db()->query("SELECT invoice_no FROM invoices WHERE direction='giden' AND invoice_no IS NOT NULL");
 foreach ($invoiceSeriesStmt->fetchAll(PDO::FETCH_COLUMN) as $invoiceNumber) {
-    $invoiceNumberKey = preg_replace('/[^A-Z0-9]/', '', strtoupper((string)$invoiceNumber));
-    if (preg_match('/^' . preg_quote($invoiceSeriesPrefix, '/') . '(\d{1,9})$/', $invoiceNumberKey, $matches)) {
-        $lastInvoiceSequence = max($lastInvoiceSequence, (int)$matches[1]);
+    $invoiceNumberKey = giden_fatura_numara_anahtari((string)$invoiceNumber);
+    foreach ($invoiceSeriesPrefixes as $series) {
+        $seriesPrefix = $series . $invoiceSeriesYear;
+        if (preg_match('/^' . preg_quote($seriesPrefix, '/') . '(\d{1,9})$/', $invoiceNumberKey, $matches)) {
+            $invoiceSeriesSequences[$series] = max($invoiceSeriesSequences[$series], (int)$matches[1]);
+            break;
+        }
     }
 }
-$lastOutgoingInvoiceNo = $lastInvoiceSequence > 0 ? $invoiceSeriesPrefix . str_pad((string)$lastInvoiceSequence, 9, '0', STR_PAD_LEFT) : '';
-$nextOutgoingInvoiceNo = $invoiceSeriesPrefix . str_pad((string)($lastInvoiceSequence + 1), 9, '0', STR_PAD_LEFT);
+$invoiceSeriesNumbers = [];
+foreach ($invoiceSeriesPrefixes as $series) {
+    $seriesPrefix = $series . $invoiceSeriesYear;
+    $lastSequence = $invoiceSeriesSequences[$series];
+    $invoiceSeriesNumbers[$series] = [
+        'last' => $lastSequence > 0 ? $seriesPrefix . str_pad((string)$lastSequence, 9, '0', STR_PAD_LEFT) : '',
+        'next' => $seriesPrefix . str_pad((string)($lastSequence + 1), 9, '0', STR_PAD_LEFT),
+    ];
+}
 $incomingVat = (float)$summary['incoming_vat'];
 $outgoingVat = (float)$summary['outgoing_vat'];
 $vatNet = $outgoingVat - $incomingVat;
@@ -601,7 +611,11 @@ page_header('Faturalar', 'faturalar');
 .fatura-tur-auto-status{display:flex;gap:10px;align-items:center;flex-wrap:wrap;min-height:38px;margin:10px 0 12px;padding:10px 12px;border:1px solid #c8d8ea;background:#f1f7ff;border-radius:12px;font-size:10px}.fatura-tur-summary{min-height:58px;margin:12px 0 14px;padding:13px 14px;border:1px solid #d9e3dc;background:#f7fbf8;border-radius:15px;display:grid;gap:10px}.fatura-tur-summary-head{display:grid;gap:3px}.fatura-tur-summary-head small{font-size:10px;color:var(--muted)}
 .fatura-alt-kontroller{display:grid;gap:12px;margin-top:18px;padding:16px}.fatura-alt-kontrol-body{display:grid;gap:12px}
 .fatura-yon-cell{display:grid;gap:4px;justify-items:start}.fatura-yon-cell button{border:0;background:transparent;padding:0;color:#7b6745;font-size:9px;font-weight:850;text-decoration:underline;cursor:pointer}.fatura-cari-sec-btn{border:1px dashed #c9a96e;background:#fff9ee;color:#51452f;border-radius:11px;padding:8px 10px;display:grid;gap:2px;text-align:left;cursor:pointer;min-width:120px}
-.fatura-next-number-card strong{font-size:18px!important;letter-spacing:0!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fatura-next-number-card .fatura-series-list{display:grid;gap:10px;margin-top:10px}
+.fatura-next-number-card .fatura-series-row{display:grid;gap:2px;padding-top:9px;border-top:1px solid var(--border)}
+.fatura-next-number-card .fatura-series-row:first-child{padding-top:0;border-top:0}
+.fatura-next-number-card .fatura-series-row small{margin:0}
+.fatura-next-number-card .fatura-series-row strong{font-size:17px!important;letter-spacing:0!important;white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere;margin:2px 0!important;font-variant-numeric:tabular-nums}
 .fatura-pages{display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:14px}.fatura-pages a{padding:8px 12px;border:1px solid #d9cfbf;border-radius:10px;text-decoration:none;color:#16482e;font-weight:800}.fatura-pages span{font-size:12px;color:#776f64}
 .fatura-alt-kontroller .masraf-fisi-form>.btn{grid-column:1/-1;width:100%;min-width:0;min-height:46px;white-space:normal!important;line-height:1.25}
 @media(max-width:980px){.kdv-devir-panel{grid-template-columns:1fr}.kdv-devir-form{grid-template-columns:1fr 1fr}}
@@ -631,7 +645,11 @@ page_header('Faturalar', 'faturalar');
     <article id="kdvDevirCard" class="stat-card soft"><span>Önceki dönemden devir</span><strong>0,00 TL</strong><small>Manuel girilen KDV devri</small></article>
     <article class="stat-card status"><span>KDV durumu</span><strong class="<?php echo e($vatNetTone); ?>"><?php echo e(fatura_para(abs($vatNet))); ?></strong><small><?php echo e($vatNetLabel); ?></small></article>
     <article id="magazaGunlukRaporCard" class="stat-card soft"><span>Mağaza günlük rapor</span><strong>0,00 TL</strong><small>Z raporu KDV toplamı hazırlanıyor</small></article>
-    <article class="stat-card soft fatura-next-number-card"><span>Sıradaki giden fatura</span><strong><?php echo e($nextOutgoingInvoiceNo); ?></strong><small><?php echo $lastOutgoingInvoiceNo !== '' ? 'Son fatura: ' . e($lastOutgoingInvoiceNo) : e((string)$invoiceSeriesYear) . ' serisinde kayıt yok'; ?></small></article>
+    <article class="stat-card soft fatura-next-number-card"><span>Giden fatura sıra takibi</span><div class="fatura-series-list">
+      <?php foreach (['DMN'=>'e-Fatura (DMN)', 'DMA'=>'e-Arşiv (DMA)'] as $series=>$label): $numbers = $invoiceSeriesNumbers[$series]; ?>
+      <div class="fatura-series-row"><small><?php echo e($label); ?> · sıradaki</small><strong><?php echo e($numbers['next']); ?></strong><small><?php echo $numbers['last'] !== '' ? 'Son kayıt: ' . e($numbers['last']) : e((string)$invoiceSeriesYear) . ' serisinde kayıt yok'; ?></small></div>
+      <?php endforeach; ?>
+    </div><small>Panelde kayıtlı giden faturalara göre</small></article>
     <article class="stat-card soft"><span>Aylık giden fatura toplamı</span><strong><?php echo e(fatura_para($summary['outgoing_total_tl'])); ?></strong><small><?php echo e(date('m.Y', strtotime($periodStart))); ?> · <?php echo e((string)$summary['outgoing_tl_count']); ?> giden fatura</small></article>
     <article class="stat-card soft"><span>Yıllık giden fatura toplamı</span><strong><?php echo e(fatura_para($yearOutgoing['total_tl'])); ?></strong><small><?php echo e($periodYear); ?> yılı · <?php echo e((string)$yearOutgoing['invoice_count']); ?> giden fatura</small></article>
   </div>
