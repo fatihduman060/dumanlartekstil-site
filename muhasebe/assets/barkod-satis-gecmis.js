@@ -221,16 +221,18 @@
       +(!loading&&!loadError?(rows||'<p class="pos-history-message">Seçilen gün için iskontolu satış yok.</p>'):'');
   }
   function renderLive(){
-    section.innerHTML=viewTabs()+'<p class="pos-history-message" role="status">'+(loading?'Yükleniyor…':loadError?esc(loadError):'Her 3 saniyede güncellenir. Kapatılmaya çalışılan sepet hemen Terk Edilen Sepetler listesine alınır; bağlantısı 5 dakika kesilen diğer sepetler de arşivlenir.')+'</p>'
+    section.innerHTML=viewTabs()+'<p class="pos-history-message" role="status">'+(loading?'Yükleniyor…':loadError?esc(loadError):'Her 3 saniyede güncellenir. Kapatma denemeleri hemen kaydedilir; mail yalnızca sayfadan çıkılınca veya bağlantı 5 dakika kesilince gönderilir.')+'</p>'
       +(!loading&&!loadError?sales.map(function(cart){return '<article class="pos-audit-record"><strong>'+esc(cart.user_name)+' · Kasa '+esc(cart.terminal)+'</strong><small>'+esc(cart.updated_at)+' · '+(cart.stale?'Bağlantı kesildi — son alınan sepet':cart.state==='completed'?'Satış tamamlandı':cart.items.length?'Aktif sepet':'Sepet boş')+'</small><ul>'+cart.items.map(function(item){return '<li>'+esc(item.name)+' · '+esc(item.quantity)+' × '+money(item.unit_price)+' = '+money(item.line_total)+'</li>';}).join('')+'</ul><p>İndirim: '+money(cart.discount_amount)+' · Toplam: '+money(cart.grand_total)+'</p></article>';}).join('')||'<p class="pos-history-message">Henüz bağlanan kasa yok.</p>':'');
   }
   function renderAbandoned(){
     var rows=sales.map(function(cart){
       var items=Array.isArray(cart.items)?cart.items:[];
       var details=items.map(function(item){return '<li><strong>'+esc(item.name||'Ürün')+'</strong> · '+esc(item.quantity)+' × '+money(item.unit_price)+' = '+money(item.line_total)+'</li>';}).join('');
-      var closeAttempt=cart.reason==='close_attempt';
-      return '<details class="pos-audit-record" data-abandoned-id="'+esc(cart.id||'')+'"><summary><strong>Terk edilen sepet · Kasa '+esc(cart.terminal||'-')+'</strong> · '+money(cart.grand_total)+'<small>'+esc(cart.user_name||'Kullanıcı kaydı yok')+' · '+(closeAttempt?'İlk kapatma denemesi: ':'Son bağlantı: '+esc(cart.last_seen_at||'-')+' · Arşiv: ')+esc(cart.abandoned_at||'-')+'</small></summary>'
-        +'<p><strong>Durum:</strong> '+(closeAttempt?'Sepet kapatılmaya çalışıldı. Sonradan yeniden açılsa da ilk denemenin kaydı korunur.':'Kasa 5 dakika boyunca yeniden bağlanmadığı için sepet kalıcı arşive alındı.')+'</p>'
+      var closeAttempt=cart.reason==='close_attempt',pageExit=cart.reason==='page_exit',staleAfterAttempt=cart.reason==='stale_after_attempt';
+      var eventTime=(pageExit&&cart.left_at)?' · Gerçek çıkış: '+esc(cart.left_at):'';
+      var state=closeAttempt?'Sepet kapatılmaya çalışıldı; sayfada kalındıysa mail gönderilmez.':pageExit?'Sepet açıkken sayfadan çıkıldı.':staleAfterAttempt?'Kapatma denemesinden sonra kasa bağlantısı 5 dakika kesildi.':'Kasa 5 dakika boyunca yeniden bağlanmadığı için sepet kalıcı arşive alındı.';
+      return '<details class="pos-audit-record" data-abandoned-id="'+esc(cart.id||'')+'"><summary><strong>Terk edilen sepet · Kasa '+esc(cart.terminal||'-')+'</strong> · '+money(cart.grand_total)+'<small>'+esc(cart.user_name||'Kullanıcı kaydı yok')+' · '+(closeAttempt||pageExit||staleAfterAttempt?'İlk çıkış kaydı: ':'Son bağlantı: '+esc(cart.last_seen_at||'-')+' · Arşiv: ')+esc(cart.abandoned_at||'-')+eventTime+'</small></summary>'
+        +'<p><strong>Durum:</strong> '+state+'</p>'
         +(cart.email_status?'<p><strong>Mail:</strong> '+(cart.email_status==='sent'?'Gönderildi':'Gönderim bekliyor')+'</p>':'')
         +'<ul>'+(details||'<li>Ürün ayrıntısı bulunamadı.</li>')+'</ul>'
         +'<p>Ara toplam: '+money(cart.subtotal)+' · İndirim: '+money(cart.discount_amount)+' · Toplam: '+money(cart.grand_total)+'</p></details>';

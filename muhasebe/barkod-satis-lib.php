@@ -674,6 +674,12 @@ function pos_live_ensure(): void
     ensure_column($pdo, 'pos_abandoned_carts', 'email_sent_at', 'TEXT');
     $pdo->exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_pos_abandoned_cart_id ON pos_abandoned_carts(user_id,cart_id) WHERE cart_id IS NOT NULL AND cart_id<>''");
     $pdo->exec("CREATE INDEX IF NOT EXISTS idx_pos_abandoned_carts_date ON pos_abandoned_carts(abandoned_at,id)");
+    if (setting_get('pos_exit_mail_on_pagehide_migrated') !== '1') {
+        // Önceki sürümün henüz gönderilmemiş deneme mailleri yeni kuralla gönderilmesin.
+        $pdo->exec("UPDATE pos_abandoned_carts SET email_pending=0,email_claimed_at=NULL
+            WHERE reason='close_attempt' AND email_sent_at IS NULL");
+        setting_set('pos_exit_mail_on_pagehide_migrated', '1');
+    }
 }
 
 function pos_abandoned_alert_recipient(): string
@@ -776,7 +782,8 @@ function pos_process_abandoned_alerts(int $limit = 3): void
             . 'İlk kayıt: ' . (string)$row['abandoned_at'] . "\n"
             . 'Mağaza kullanıcısı: ' . ((string)$row['display_name'] ?: (string)$row['username']) . "\n"
             . 'Kasa: ' . substr((string)$row['terminal_id'], 0, 8) . "\n"
-            . 'Neden: ' . ($row['reason'] === 'close_attempt' ? 'Sayfadan çıkma denemesi' : 'Bağlantı 5 dakika kesildi') . "\n"
+            . 'Neden: ' . ($row['reason'] === 'page_exit' ? 'Sepet açıkken sayfadan çıkıldı' : 'Bağlantı 5 dakika kesildi') . "\n"
+            . (!empty($snapshot['left_at']) ? 'Çıkış: ' . (string)$snapshot['left_at'] . "\n" : '')
             . 'Toplam: ' . number_format((float)($snapshot['grand_total'] ?? 0), 2, ',', '.') . " TL\n\n"
             . "Ürünler:\n" . implode("\n", $lines) . "\n\n"
             . "Kaydı görmek için Bitke Muhasebe > Barkodlu Satış > Terk Edilen Sepetler bölümünü açın.\n"
@@ -802,6 +809,8 @@ function pos_archive_stale_live_carts(int $staleSeconds = 300, ?int $excludeUser
     $stmt->execute([$cutoff]);
     $mailPending = pos_abandoned_alert_recipient() !== '' ? 1 : 0;
     $insert = $pdo->prepare("INSERT OR IGNORE INTO pos_abandoned_carts(user_id,terminal_id,cart_id,snapshot,last_seen_at,abandoned_at,reason,email_pending) VALUES(?,?,?,?,?,?,'stale',?)");
+    $promoteAttempt = $pdo->prepare("UPDATE pos_abandoned_carts SET snapshot=?,last_seen_at=?,reason='stale_after_attempt',email_pending=?
+        WHERE user_id=? AND cart_id=? AND reason='close_attempt' AND email_sent_at IS NULL");
     $delete = $pdo->prepare("DELETE FROM pos_live_carts WHERE user_id=? AND terminal_id=? AND updated_at=?");
     foreach ($stmt->fetchAll() ?: [] as $row) {
         if ($excludeUserId !== null && $excludeTerminalId !== null
@@ -822,6 +831,9 @@ function pos_archive_stale_live_carts(int $staleSeconds = 300, ?int $excludeUser
                 date('Y-m-d H:i:s', (int)$row['updated_at'] + max(60, $staleSeconds)),
                 $mailPending,
             ]);
+            if (!empty($snapshot['cart_id'])) {
+                $promoteAttempt->execute([(string)$row['snapshot'],(int)$row['updated_at'],$mailPending,(int)$row['user_id'],(string)$snapshot['cart_id']]);
+            }
         }
         // updated_at eşleşmesi, aynı kasa bu sırada yeniden bağlandıysa yeni kaydın silinmesini engeller.
         $delete->execute([(int)$row['user_id'], (string)$row['terminal_id'], (int)$row['updated_at']]);
@@ -910,21 +922,31 @@ function pos_cart_mark_abandoned(array $input): void
     $pdo = db();
     pos_live_ensure();
     $userId = (int)(current_user()['id'] ?? 0);
+    $exitEvent = (string)($input['exit_event'] ?? 'attempt');
+    if (!in_array($exitEvent, ['attempt','left'], true)) throw new InvalidArgumentException('Geçersiz çıkış olayı.');
+    $left = $exitEvent === 'left';
+    if ($left) $snapshot['left_at'] = date('Y-m-d H:i:s');
     $encoded = json_encode($snapshot, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-    $mailPending = pos_abandoned_alert_recipient() !== '' ? 1 : 0;
+    $mailPending = $left && pos_abandoned_alert_recipient() !== '' ? 1 : 0;
+    $reason = $left ? 'page_exit' : 'close_attempt';
     $pdo->prepare("INSERT OR IGNORE INTO pos_abandoned_carts(user_id,terminal_id,cart_id,snapshot,last_seen_at,abandoned_at,reason,email_pending)
-        VALUES(?,?,?,?,?,?,'close_attempt',?)")
-        ->execute([$userId,$terminal,$snapshot['cart_id'],$encoded,$attempted,date('Y-m-d H:i:s',$attempted),$mailPending]);
+        VALUES(?,?,?,?,?,?,?,?)")
+        ->execute([$userId,$terminal,$snapshot['cart_id'],$encoded,$attempted,date('Y-m-d H:i:s',$attempted),$reason,$mailPending]);
     // Eski bağlantı kaydı bu sepeti önce arşivlediyse ilk kapatma denemesine çevir.
-    $pdo->prepare("UPDATE pos_abandoned_carts SET snapshot=?,abandoned_at=?,reason='close_attempt'
-        WHERE user_id=? AND cart_id=? AND reason='stale'")
-        ->execute([$encoded,date('Y-m-d H:i:s',$attempted),$userId,$snapshot['cart_id']]);
+    $pdo->prepare("UPDATE pos_abandoned_carts SET snapshot=?,abandoned_at=?,reason='close_attempt',email_pending=0,email_claimed_at=NULL
+        WHERE user_id=? AND cart_id=? AND reason='stale' AND email_sent_at IS NULL AND ?=0")
+        ->execute([$encoded,date('Y-m-d H:i:s',$attempted),$userId,$snapshot['cart_id'],$left ? 1 : 0]);
     // Çevrimdışı kalan ilk sekme daha geç haber verirse daha erken deneme saatini koru.
     $pdo->prepare("UPDATE pos_abandoned_carts SET snapshot=?,abandoned_at=?
         WHERE user_id=? AND cart_id=? AND reason='close_attempt' AND abandoned_at>?")
         ->execute([$encoded,date('Y-m-d H:i:s',$attempted),$userId,$snapshot['cart_id'],date('Y-m-d H:i:s',$attempted)]);
-    try { pos_process_abandoned_alerts(); }
-    catch (Throwable $e) { error_log('Bitke terk edilen sepet mail kuyruğu: ' . $e->getMessage()); }
+    if ($left) {
+        $pdo->prepare("UPDATE pos_abandoned_carts SET snapshot=?,reason='page_exit',email_pending=?
+            WHERE user_id=? AND cart_id=? AND reason IN ('close_attempt','stale','stale_after_attempt') AND email_sent_at IS NULL")
+            ->execute([$encoded,$mailPending,$userId,$snapshot['cart_id']]);
+        try { pos_process_abandoned_alerts(); }
+        catch (Throwable $e) { error_log('Bitke terk edilen sepet mail kuyruğu: ' . $e->getMessage()); }
+    }
 }
 
 function pos_live_save(array $input): void
