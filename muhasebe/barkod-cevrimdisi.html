@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Çevrimdışı Barkodlu Satış | Bitke</title>
+<link rel="stylesheet" href="assets/barkod-cevrimdisi.css?v=1"></head>
+<body>
+<header><div><small>DUMANLAR · MAĞAZA KASASI</small><h1>Çevrimdışı Barkodlu Satış</h1></div><a href="barkod-satis.php">Normal satış ekranı</a></header>
+<main>
+ <section class="notice"><strong id="connection">Bağlantı kontrol ediliyor…</strong><span id="catalog-info">Ürün listesi kontrol ediliyor…</span><button id="refresh" type="button">Ürünleri güncelle</button><button id="sync" type="button">Bekleyenleri aktar</button></section>
+ <p class="message" id="message" role="status"></p>
+ <section class="grid"><div class="card"><h2>Yeni satış</h2><label>Barkod / ürün adı<input id="search" autocomplete="off" autofocus placeholder="Barkodu okutun veya ürün adı yazın"></label><div id="results" class="results"></div><div class="cart-head"><h3>Sepet</h3><button id="clear" type="button">Sepeti temizle</button></div><div id="cart"></div><label>İskonto (TL)<input id="discount" type="number" min="0" step="0.01" value="0"></label><label>Not<input id="note" maxlength="160"></label></div>
+ <div class="card checkout"><h2>Ödeme</h2><strong id="total" class="total">0,00 TL</strong><label>Ödeme türü<select id="payment"><option value="cash">Nakit</option><option value="card">Kredi kartı</option><option value="mixed">Nakit + kredi kartı</option><option value="transfer">Havale</option><option value="credit">Veresiye</option></select></label><label id="cash-wrap" hidden>Nakit tutarı (TL)<input id="cash" type="number" min="0.01" step="0.01"></label><label id="person-wrap" hidden>Veresiye kişisi<select id="person"><option value="">Kişi seçin</option></select></label><button class="primary" id="complete" type="button">Satışı kaydet ve geçici fişi yazdır</button><p>İnternet yokken satış bu bilgisayarda bekler. Gerçek fiş numarası aktarım tamamlanınca verilir. Tarayıcı verilerini silmeyin; bekleyen satışları dosyaya kaydedin.</p></div></section>
+ <section class="card"><div class="queue-head"><h2>Aktarılmayı bekleyen satışlar <span id="pending-count">0</span></h2><button id="export" type="button">Bekleyenleri dosyaya kaydet</button></div><div id="queue"></div></section>
+</main><script src="assets/barkod-cevrimdisi.js?v=1"></script></body></html>

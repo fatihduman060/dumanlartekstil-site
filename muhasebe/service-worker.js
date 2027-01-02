@@ -1,5 +1,8 @@
-const CACHE_NAME = 'dumanlar-muhasebe-shell-v1';
+const CACHE_NAME = 'dumanlar-muhasebe-shell-v2';
 const STATIC_ASSETS = [
+  './barkod-cevrimdisi.html',
+  './assets/barkod-cevrimdisi.css',
+  './assets/barkod-cevrimdisi.js',
   './assets/muhasebe.css',
   './assets/mobil-panel.css',
   './assets/muhasebe.js',
@@ -23,10 +26,12 @@ self.addEventListener('activate', function (event) {
 self.addEventListener('fetch', function (event) {
   if (event.request.method !== 'GET') return;
   var url = new URL(event.request.url);
-  if (url.origin !== self.location.origin || !/\.(?:css|js|png|svg)$/.test(url.pathname)) return;
+  if (url.origin !== self.location.origin || !(/\.(?:css|js|png|svg)$/.test(url.pathname) || url.pathname.endsWith('/barkod-cevrimdisi.html'))) return;
   event.respondWith(fetch(event.request).then(function (response) {
-    var copy = response.clone();
-    caches.open(CACHE_NAME).then(function (cache) { cache.put(event.request, copy); });
+    if (response.ok) {
+      var copy = response.clone();
+      caches.open(CACHE_NAME).then(function (cache) { cache.put(event.request, copy); });
+    }
     return response;
-  }).catch(function () { return caches.match(event.request); }));
+  }).catch(function () { return caches.match(event.request, {ignoreSearch: true}); }));
 });
