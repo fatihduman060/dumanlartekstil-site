@@ -52,7 +52,7 @@ $recipient = pos_abandoned_alert_recipient();
 page_header('Terk Edilen Sepet Maili', 'barkod_satis');
 ?>
 <section class="panel-card" style="max-width:720px;padding:24px;display:grid;gap:16px">
-  <p>Terk edilen sepetler mevcut listede kalır. İlk terk edilme kaydı oluştuğunda aşağıdaki adrese bir kez mail gönderilir.</p>
+  <p>Kapatma denemeleri listede kaydedilir. Sepet açıkken sayfadan gerçekten çıkıldığında veya kasa bağlantısı 5 dakika kesildiğinde aşağıdaki adrese bir kez mail gönderilir.</p>
   <form method="post" style="display:grid;gap:12px">
     <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
     <input type="hidden" name="action" value="save">
